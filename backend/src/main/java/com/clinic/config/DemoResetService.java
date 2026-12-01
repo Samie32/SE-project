@@ -380,7 +380,7 @@ public class DemoResetService {
           completedSlot.endAt());
       db.update(
           "INSERT INTO prescription(id,encounter_id,version,status,items_encrypted,created_at,issued_at)"
-              + " VALUES(?,?,1,'ISSUED',?,?,?,?)",
+              + " VALUES(?,?,1,'ISSUED',?,?,?)",
           Db.id(),
           completedEncounterId,
           crypto.encrypt(DEMO_RX_ITEMS),

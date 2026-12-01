@@ -200,6 +200,7 @@ class DemoResetServiceTest {
     verify(db).update(startsWith("INSERT INTO medical_record"), any(), any(), any(), any());
     verify(db).update(startsWith("INSERT INTO prescription"), any(), any(), any(), any(), any());
     verify(audit).record(ADMIN.id(), "DEMO_DATA_RESET", DemoResetService.DEFAULT_DOCTOR_ID);
+    assertAllSqlPlaceholdersMatch(db);
   }
 
   @Test
@@ -414,6 +415,35 @@ class DemoResetServiceTest {
         assertFalse(
             s1.isBefore(e2) && s2.isBefore(e1),
             () -> "Overlap between " + first.scenario() + " and " + second.scenario());
+      }
+    }
+    assertAllSqlPlaceholdersMatch(db);
+  }
+
+  private static void assertAllSqlPlaceholdersMatch(Db db) {
+    for (var inv : mockingDetails(db).getInvocations()) {
+      String method = inv.getMethod().getName();
+      if (!Set.of("update", "list", "one", "count").contains(method)) continue;
+      Object[] allArgs = inv.getArguments();
+      String sql = (String) allArgs[0];
+      int argCount = allArgs.length - 1;
+      long placeholders = sql.chars().filter(c -> c == '?').count();
+      assertEquals(
+          placeholders,
+          argCount,
+          () -> "SQL placeholder mismatch in `" + sql + "` (expected " + placeholders + ", got " + argCount + ")");
+      var insertMatcher =
+          java.util.regex.Pattern.compile(
+                  "INSERT\\s+(?:IGNORE\\s+)?INTO\\s+\\w+\\s*\\(([^)]+)\\)\\s*VALUES\\s*\\(([^)]+)\\)",
+                  java.util.regex.Pattern.CASE_INSENSITIVE)
+              .matcher(sql);
+      if (insertMatcher.find()) {
+        int colCount = insertMatcher.group(1).split(",").length;
+        int valCount = insertMatcher.group(2).split(",").length;
+        assertEquals(
+            colCount,
+            valCount,
+            () -> "INSERT column/value count mismatch in `" + sql + "`");
       }
     }
   }
