@@ -5,6 +5,7 @@ import { APPOINTMENT_STATUS, apptCode, patientCode } from "@/core/labels";
 import type { Appointment } from "@/core/types";
 import { Empty, Notice, PageHead, Panel, StatusPill } from "@/ui";
 import { TelehealthRoom } from "../shared/TelehealthRoom";
+import { useOptionalActiveCall } from "../shared/ActiveCallContext";
 import { useDoctor } from "./DoctorContext";
 
 export function pickDefaultRemote(remote: Appointment[], now = Date.now()): Appointment | undefined {
@@ -26,25 +27,30 @@ export function DoctorCallLayout() {
   const [lastRoom, setLastRoom] = useState<string>();
   const nav = useNavigate();
   const { appointments, loading, reload } = useDoctor();
+  const activeCallCtx = useOptionalActiveCall();
+  const activeCallId =
+    activeCallCtx?.activeCall?.meta.role === "DOCTOR" ? activeCallCtx.activeCall.meta.appointment.id : undefined;
   const remote = appointments.filter((a) => a.mode === "REMOTE" && ["CONFIRMED", "IN_PROGRESS"].includes(a.status)).sort((a, b) => a.startAt.localeCompare(b.startAt));
   const selected = roomRoute
-    ? (appointmentId ? remote.find(a => a.id === appointmentId) : remote.find(a => a.id === lastRoom) ?? pickDefaultRemote(remote))
+    ? (appointmentId
+        ? remote.find(a => a.id === appointmentId)
+        : remote.find(a => a.id === activeCallId) ?? remote.find(a => a.id === lastRoom) ?? pickDefaultRemote(remote))
     : remote.find(a => a.id === lastRoom && (!recordRoute?.params.appointmentId || a.id === recordRoute.params.appointmentId));
   useEffect(() => { setLastRoom(selected?.id); }, [selected?.id]);
   const isStaleInProgress = Boolean(selected && selected.status === "IN_PROGRESS" && dayKey(selected.startAt) < todayKey());
   return (
     <>
+      {roomRoute && <PageHead title="Phòng khám từ xa" />}
       <div hidden={!roomRoute}>
-      <PageHead title="Phòng khám từ xa" />
       {loading ? <div className="empty">Đang tải…</div> : remote.length === 0 ? <Panel><Empty title="Không có lịch khám từ xa đang hiệu lực" /></Panel> : (
         <>
-          <div className="filters">
+          <div className="filters th-topbar">
             <select className="field" aria-label="Chọn lịch" value={selected?.id ?? ""} onChange={(e) => nav(`/doctor/telehealth/${e.target.value}`)}>
               {!selected && <option value="">Chọn lịch…</option>}
               {remote.map((a) => <option key={a.id} value={a.id}>{formatDate(a.startAt)} {formatTime(a.startAt)} · {apptCode(a.id)} · {patientCode(a.patientId)} · {APPOINTMENT_STATUS[a.status].label}</option>)}
             </select>
             {selected && <StatusPill status={selected.status} />}
-            {selected?.status === "IN_PROGRESS" && <Link className="btn primary" to={`/doctor/consultation/${selected.id}`}>Mở hồ sơ khám</Link>}
+            {selected?.status === "IN_PROGRESS" && <Link className="btn primary th-topbar-cta" to={`/doctor/consultation/${selected.id}`}>Mở hồ sơ khám</Link>}
           </div>
           {isStaleInProgress && selected && (
             <Notice tone="warn">
@@ -54,7 +60,16 @@ export function DoctorCallLayout() {
             </Notice>
           )}
           {selected ? (
-            <TelehealthRoom key={selected.id} role="DOCTOR" appointment={selected} counterpartName={"Bệnh nhân " + patientCode(selected.patientId)} onSessionChange={() => void reload()} />
+            <TelehealthRoom
+              key={selected.id}
+              role="DOCTOR"
+              appointment={selected}
+              counterpartName={"Bệnh nhân " + patientCode(selected.patientId)}
+              roomPath={`/doctor/telehealth/${selected.id}`}
+              consultationPath={`/doctor/consultation/${selected.id}`}
+              visible={Boolean(roomRoute)}
+              onSessionChange={() => void reload()}
+            />
           ) : <Panel><Empty title="Không tìm thấy lịch này" /></Panel>}
         </>
       )}

@@ -568,6 +568,9 @@ export function useToast(): ToastApi {
   if (!v) throw new Error("useToast phải nằm trong ToastProvider");
   return v;
 }
+export function useOptionalToast(): ToastApi | null {
+  return useContext(ToastCtx);
+}
 
 export function FullPageMessage({
   title,

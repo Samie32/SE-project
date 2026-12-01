@@ -275,3 +275,26 @@
 :root[data-theme="dark"] .pref-option.on .pref-option-icon { color: #fff; }
 :root[data-theme="dark"] .pref-option-mark { color: #8db4ff; }
 :root[data-theme="dark"] .pref-option:hover { border-color: #4b73b8; }
+
+/* Mini PiP cuộc gọi & phòng khám từ xa ở nền tối */
+:root[data-theme="dark"] .mini-call {
+  border-color: #2f435d;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+}
+:root[data-theme="dark"] .th-topbar,
+:root[data-theme="dark"] .rtc-details { background: #141b24; border-color: var(--line-2); }
+:root[data-theme="dark"] .rtc-details summary { color: #e2eaf6; }
+:root[data-theme="dark"] .th-meta-list,
+:root[data-theme="dark"] .th-device-box { background: #101b2d; border-color: var(--line); }
+:root[data-theme="dark"] .th-meta-row { color: #c5d1e3; }
+:root[data-theme="dark"] .th-meta-row b,
+:root[data-theme="dark"] .th-device-head b { color: #f1f5f9; }
+:root[data-theme="dark"] .mic-meter { background: #141b24; border-color: var(--line); }
+:root[data-theme="dark"] .th-dev-label,
+:root[data-theme="dark"] .th-select-field { color: #ced7e6; }
+:root[data-theme="dark"] .mic-status.ok { color: #34d399; }
+:root[data-theme="dark"] .mic-bars i:not(.active) { background: #26364d; }
+:root[data-theme="dark"] .th-mirror-btn { background: #141b24; border-color: var(--line-2); color: #ced7e6; }
+:root[data-theme="dark"] .th-mirror-btn.on { background: #12233f; border-color: #60a5fa; color: #93c5fd; }
+:root[data-theme="dark"] .th-settings-toggle { background: #141b24; border-color: var(--line-2); color: #ced7e6; }
+:root[data-theme="dark"] .th-settings-toggle:hover { border-color: #60a5fa; background: #12233f; }

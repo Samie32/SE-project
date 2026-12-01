@@ -7,6 +7,8 @@ import { useNow } from "@/core/useAsync";
 import { formatDateTimeSec } from "@/core/datetime";
 import { ROLE_LABEL, initials } from "@/core/labels";
 import { Logo, MockBanner, Modal, Notice } from "@/ui";
+import { ActiveCallProvider, useOptionalActiveCall } from "@/features/shared/ActiveCallContext";
+import { MiniCallWidget } from "@/features/shared/MiniCallWidget";
 import { ACCOUNT_ITEM, NAV_ITEMS } from "./nav";
 
 const DEFAULT_SIDE_W = 272;
@@ -28,9 +30,18 @@ const Clock = memo(function Clock() {
 });
 
 export function AppShell() {
+  return (
+    <ActiveCallProvider>
+      <AppShellInner />
+    </ActiveCallProvider>
+  );
+}
+
+function AppShellInner() {
   const { roles, can, logout, displayName } = useSession();
   const { t, tr } = useI18n();
   const { pathname } = useLocation();
+  const activeCallCtx = useOptionalActiveCall();
   const [open, setOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -123,6 +134,10 @@ export function AppShell() {
                 .filter((i) => i.section === section)
                 .map((i) => {
                   const label = tr(`nav.${i.path}`, i.label);
+                  const isLiveTelehealthNav =
+                    Boolean(activeCallCtx?.hasLiveCall) &&
+                    ((i.path === "/doctor/telehealth" && activeCallCtx?.activeCall?.meta.role === "DOCTOR") ||
+                      (i.path === "/patient/telehealth" && activeCallCtx?.activeCall?.meta.role === "PATIENT"));
                   return (
                     <NavLink
                       key={i.path}
@@ -133,6 +148,9 @@ export function AppShell() {
                     >
                       <i.icon size={18} aria-hidden />
                       <span>{label}</span>
+                      {isLiveTelehealthNav && (
+                        <i className="nav-live-dot" aria-label={t("shell.logoutCallTitle")} />
+                      )}
                     </NavLink>
                   );
                 })}
@@ -198,13 +216,21 @@ export function AppShell() {
           </div>
         </div>
       </div>
+      <MiniCallWidget />
       {confirmLogout && (
         <Modal
           title={t("shell.logoutTitle")}
           onClose={() => setConfirmLogout(false)}
           footer={<>
             <button className="btn" onClick={() => setConfirmLogout(false)}>{t("shell.logoutStay")}</button>
-            <button className="btn danger solid" onClick={() => { setConfirmLogout(false); logout(); }}>
+            <button
+              className="btn danger solid"
+              onClick={() => {
+                setConfirmLogout(false);
+                activeCallCtx?.leave();
+                logout();
+              }}
+            >
               <LogOut size={15} aria-hidden /> {t("shell.logout")}
             </button>
           </>}
@@ -218,7 +244,7 @@ export function AppShell() {
               </div>
             </div>
             <p className="logout-note">{t("shell.logoutNote")}</p>
-            {/^\/(doctor|patient)\/telehealth(?:\/|$)/.test(pathname) && (
+            {(activeCallCtx?.hasLiveCall || /^\/(doctor|patient)\/telehealth(?:\/|$)/.test(pathname)) && (
               <Notice tone="warn">
                 <div>
                   <b>{t("shell.logoutCallTitle")}</b>

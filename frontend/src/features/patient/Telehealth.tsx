@@ -6,11 +6,15 @@ import { APPOINTMENT_STATUS, apptCode } from "@/core/labels";
 import { Empty, Notice, PageHead, Panel, StatusPill } from "@/ui";
 import { pickDefaultRemote } from "@/features/doctor/Telehealth";
 import { TelehealthRoom } from "@/features/shared/TelehealthRoom";
+import { useOptionalActiveCall } from "@/features/shared/ActiveCallContext";
 import { usePatient } from "./PatientContext";
 
 export function PatientTelehealthPage() {
   const { appointments, loading, error, reload } = usePatient();
   const dir = useDirectory();
+  const activeCallCtx = useOptionalActiveCall();
+  const activeCallId =
+    activeCallCtx?.activeCall?.meta.role === "PATIENT" ? activeCallCtx.activeCall.meta.appointment.id : undefined;
   const [params, setParams] = useSearchParams();
   const paramId = params.get("appointmentId");
   const remote = appointments
@@ -19,7 +23,11 @@ export function PatientTelehealthPage() {
   const completedParam = paramId
     ? appointments.find((a) => a.id === paramId && a.mode === "REMOTE" && a.status === "COMPLETED")
     : undefined;
-  const selected = completedParam ? undefined : ((paramId ? remote.find((a) => a.id === paramId) : undefined) ?? pickDefaultRemote(remote));
+  const selected = completedParam
+    ? undefined
+    : ((paramId ? remote.find((a) => a.id === paramId) : undefined) ??
+        (activeCallId ? remote.find((a) => a.id === activeCallId) : undefined) ??
+        pickDefaultRemote(remote));
   const isStaleInProgress = Boolean(selected && selected.status === "IN_PROGRESS" && dayKey(selected.startAt) < todayKey());
 
   return (
@@ -74,7 +82,7 @@ export function PatientTelehealthPage() {
         </Panel>
       ) : (
         <>
-          <div className="filters">
+          <div className="filters th-topbar">
             {remote.length > 1 ? (
               <label className="row"><span className="sub">Lịch khám từ xa</span>
                 <select className="field" value={selected.id} onChange={(e) => setParams({ appointmentId: e.target.value })}>
@@ -101,6 +109,7 @@ export function PatientTelehealthPage() {
             role="PATIENT"
             appointment={selected}
             counterpartName={dir.doctorName(selected.doctorId)}
+            roomPath={`/patient/telehealth?appointmentId=${selected.id}`}
             onSessionChange={() => void reload()}
           />
         </>
