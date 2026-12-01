@@ -89,6 +89,7 @@ export default function App() {
         <Route path="admin/clinic-hours" element={guard("schedules.manage", <ClinicHoursPage />)} />
         <Route path="admin/permissions" element={guard("permissions.manage", <PermissionsPage />)} />
         <Route path="admin/patient-accounts" element={guard("patientAccounts.manage", <PatientAccountsPage />)} />
+        <Route path="admin/demo" element={guard("schedules.manage", <Navigate to="/account?tab=demo" replace />)} />
 
         {/* Kiểm toán */}
         <Route path="audit" element={guard("audit.view", <AuditPage />)} />

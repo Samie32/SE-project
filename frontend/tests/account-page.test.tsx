@@ -5,7 +5,7 @@ import { setFetchImpl, setTokenGetter } from "@/core/client";
 import { DirectoryProvider } from "@/core/directory";
 import { hasPermission } from "@/core/permissions";
 import { SessionContext } from "@/core/session";
-import type { Identity } from "@/core/types";
+import type { Identity, Role } from "@/core/types";
 import { AccountPage } from "@/features/account/Account";
 import { getDb, resetDb } from "@/mock/db";
 import { mockFetch } from "@/mock/server";
@@ -14,26 +14,28 @@ import { ToastProvider } from "@/ui";
 afterEach(cleanup);
 
 function renderAccountPage(opts?: {
+  role?: Role;
   initialEntry?: string | { pathname: string; state?: unknown };
   identityExtra?: Partial<Identity>;
 }) {
   resetDb();
-  const patient = getDb().users.find((u) => u.roles.includes("PATIENT"))!;
-  patient.username = "patient.demo";
-  patient.phone = "0901234567";
+  const role: Role = opts?.role ?? "PATIENT";
+  const account = getDb().users.find((u) => u.roles.includes(role))!;
+  account.username = role === "ADMINISTRATOR" ? "admin" : "patient.demo";
+  account.phone = "0901234567";
   const fetchSpy = vi.fn(mockFetch);
   const retry = vi.fn();
   const changePassword = vi.fn();
   setFetchImpl(fetchSpy);
-  setTokenGetter(() => "mock." + patient.id);
+  setTokenGetter(() => "mock." + account.id);
   const identity: Identity = {
-    id: patient.id,
-    username: patient.username,
-    roles: ["PATIENT"],
-    displayName: patient.name,
-    email: patient.email,
-    phone: patient.phone,
-    patientId: patient.id,
+    id: account.id,
+    username: account.username,
+    roles: [role],
+    displayName: account.name,
+    email: account.email,
+    phone: account.phone,
+    patientId: role === "PATIENT" ? account.id : null,
     ...opts?.identityExtra,
   };
   render(
@@ -43,9 +45,9 @@ function renderAccountPage(opts?: {
           status: "ready",
           error: "",
           identity,
-          roles: ["PATIENT"],
-          displayName: patient.name,
-          can: (p) => hasPermission(["PATIENT"], p),
+          roles: [role],
+          displayName: account.name,
+          can: (p) => hasPermission([role], p),
           login: vi.fn(),
           changePassword,
           logout: vi.fn(),
@@ -60,7 +62,7 @@ function renderAccountPage(opts?: {
       </SessionContext.Provider>
     </MemoryRouter>,
   );
-  return { fetchSpy, patient, retry, changePassword };
+  return { fetchSpy, patient: account, retry, changePassword };
 }
 
 it("hiển thị sẵn thông tin tài khoản, chỉ mở chỉnh sửa khi nhấn nút và giữ đổi SĐT không cần OTP", async () => {
@@ -211,4 +213,31 @@ it("hiển thị thông báo thành công khi quay về /account sau đổi mậ
     initialEntry: { pathname: "/account", state: { passwordActionStatus: "success" } },
   });
   await screen.findByText("Đã đổi mật khẩu thành công.");
+});
+
+it("chỉ hiển thị tab Dữ liệu demo trong trang Tài khoản của Quản trị viên", async () => {
+  // Bệnh nhân không thấy tab Dữ liệu demo và ?tab=demo tự quay về hồ sơ cá nhân
+  const { fetchSpy: patientFetch } = renderAccountPage({
+    role: "PATIENT",
+    initialEntry: "/account?tab=demo",
+  });
+  expect(screen.queryByRole("tab", { name: "Dữ liệu demo" })).toBeNull();
+  expect(screen.getByText("Thông tin liên hệ")).toBeTruthy();
+  expect(patientFetch.mock.calls.some(([url]) => String(url).includes("/admin/demo"))).toBe(false);
+
+  cleanup();
+
+  // Quản trị viên thấy tab Dữ liệu demo ngay trong /account và thực hiện reset được
+  renderAccountPage({ role: "ADMINISTRATOR", initialEntry: "/account" });
+  const demoTab = screen.getByRole("tab", { name: "Dữ liệu demo" });
+  fireEvent.click(demoTab);
+
+  const resetBtn = (await screen.findByRole("button", {
+    name: "Đặt lại dữ liệu demo chuẩn",
+  })) as HTMLButtonElement;
+  await waitFor(() => expect(resetBtn.disabled).toBe(false));
+  fireEvent.click(resetBtn);
+  fireEvent.click(await screen.findByRole("button", { name: "Xác nhận đặt lại" }));
+
+  expect(await screen.findByText("Video call đã sẵn sàng ngay!")).toBeTruthy();
 });

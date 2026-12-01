@@ -1,12 +1,12 @@
 // Backend giả lập: bám backend thật (Access, CatalogService, ScheduleService, AppointmentService)
 // và hợp đồng thiết kế openapi.yaml cho các phần chưa có. CHỈ dùng cho `npm run dev:mock`.
-import { canSendDelayNotice, dayKey, MIN } from "@/core/datetime";
+import { addDays, canSendDelayNotice, dayKey, localToIso, MIN, startOfDayIso } from "@/core/datetime";
 import { AUDIT_READ_NOISE_ACTIONS, AUDIT_RESULT_LABEL, auditActionLabel, matchAuditActionCodes } from "@/core/audit-labels";
 import { NO_SHOW_REASON } from "@/core/labels";
 import { scheduleIntervalError, slotDurationError } from "@/core/schedule-rules";
 import { isValidClinicDay, type ClinicDayHours } from "@/core/clinic-hours";
 import { ACCOUNT_EMAIL, ACCOUNT_PHONE, ACCOUNT_UUID, normalizePhone, PATIENT_ACCOUNT_REASONS } from "@/api/patient-accounts";
-import { getDb, genSlots, mid, MOCK_GENESIS_HASH, mockAuditEventHash, mockDigest64, mockUsername, persist, type DB, type MAppt, type MAudit, type MNotif, type MTicket, type MUser } from "./db";
+import { D1, genSlots, mid, MOCK_GENESIS_HASH, mockAuditEventHash, mockDigest64, mockUsername, persist, syncClearSignals, syncPollSignals, syncPullDb, syncPushDb, syncSendSignal, type DB, type MAvail, type MAppt, type MAudit, type MNotif, type MSlot, type MTicket, type MUser } from "./db";
 
 class P extends Error { constructor(public status: number, public detail: string) { super(detail); } }
 const need = (c: unknown, status: number, detail: string) => { if (!c) throw new P(status, detail); };
@@ -75,7 +75,7 @@ function idem(c: Ctx, op: string, fn: () => unknown, status = 200): Response {
   return res(st, out);
 }
 
-type Handler = (c: Ctx) => Response | unknown;
+type Handler = (c: Ctx) => Promise<Response | unknown> | Response | unknown;
 const routes: [string, RegExp, Handler][] = [];
 const on = (method: string, path: string, h: Handler) =>
   routes.push([method, new RegExp("^" + path.replace(/:[a-zA-Z]+/g, "([^/]+)") + "$"), h]);
@@ -808,14 +808,60 @@ on("POST", "/telehealth-sessions/:id/start", (c) => {
   audit(c.db, c.actor.id, "TELEHEALTH_STARTED", s.id, c.now);
   return outSession(s);
 });
-on("POST", "/telehealth-sessions/:id/end", (c) => {
+on("POST", "/telehealth-sessions/:id/end", async (c) => {
   const { s, a } = sess(c);
   need(isDoctorOf(c.db, c.actor, a.doctorId), 403, "Doctor assignment required");
   need(c.body?.version === s.version, 409, "Concurrent modification; retry request");
   need(["ACTIVE", "RECONNECTING"].includes(s.status), 409, "Constraint conflict");
   s.status = "ENDED"; s.version++;
   audit(c.db, c.actor.id, "TELEHEALTH_ENDED", s.id, c.now);
+  await syncClearSignals(s.id);
   return outSession(s);
+});
+
+on("POST", "/telehealth-sessions/:id/connection", (c) => {
+  const { s, a } = sess(c);
+  need(a.patientId === c.actor.id || isDoctorOf(c.db, c.actor, a.doctorId), 403, "Insufficient permission");
+  const roomToken = c.headers.get("X-Room-Token");
+  need(Boolean(roomToken && roomToken.startsWith("mock-room-token-")), 403, "Invalid or expired room token");
+  need(c.body?.version === s.version, 409, "Concurrent modification; retry request");
+  const state = c.body?.state;
+  need(["ACTIVE", "RECONNECTING"].includes(s.status) && (state === "ACTIVE" || state === "RECONNECTING"), 409, "Invalid connection transition");
+  s.status = state;
+  s.version++;
+  audit(c.db, c.actor.id, "TELEHEALTH_" + state, s.id, c.now);
+  return outSession(s);
+});
+
+on("POST", "/telehealth-sessions/:id/signals", async (c) => {
+  const { s, a } = sess(c);
+  need(a.patientId === c.actor.id || isDoctorOf(c.db, c.actor, a.doctorId), 403, "Insufficient permission");
+  const roomToken = c.headers.get("X-Room-Token");
+  need(Boolean(roomToken && roomToken.startsWith("mock-room-token-")), 403, "Invalid or expired room token");
+  need(["ACTIVE", "RECONNECTING"].includes(s.status), 409, "Session is not active");
+  const kind = c.body?.kind;
+  const payload = c.body?.payload;
+  need(
+    (kind === "OFFER" || kind === "ANSWER" || kind === "ICE") &&
+      typeof payload === "string" &&
+      payload.trim().length > 0 &&
+      payload.length <= 65536,
+    422,
+    "Invalid signaling message",
+  );
+  await syncSendSignal({ sessionId: s.id, senderId: c.actor.id, kind, payload });
+  return { accepted: true };
+});
+
+on("GET", "/telehealth-sessions/:id/signals", async (c) => {
+  const { s, a } = sess(c);
+  need(a.patientId === c.actor.id || isDoctorOf(c.db, c.actor, a.doctorId), 403, "Insufficient permission");
+  const roomToken = c.headers.get("X-Room-Token");
+  need(Boolean(roomToken && roomToken.startsWith("mock-room-token-")), 403, "Invalid or expired room token");
+  need(["ACTIVE", "RECONNECTING"].includes(s.status), 409, "Session is not active");
+  const after = Number(c.query.get("after") ?? 0);
+  need(Number.isFinite(after) && after >= 0, 400, "Invalid signal cursor");
+  return syncPollSignals(s.id, c.actor.id, after);
 });
 
 
@@ -1127,22 +1173,610 @@ on("POST", "/audit-events/archive", (c) => {
   return batch;
 });
 
+const MOCK_DEMO_PATIENT_ID = "00000000-0000-0000-0000-000000000003";
+const MOCK_DEMO_PATIENT2_ID = "00000000-0000-0000-0000-000000000004";
+
+function mockPatientLabel(u: MUser): string {
+  const uname = mockUsername(u) ?? "";
+  if (!uname || u.name.toLowerCase() === uname.toLowerCase()) return u.name;
+  return `${u.name} (${uname})`;
+}
+
+function resetMockDemoData(c: Ctx) {
+  const requestedDoctorId = typeof c.body?.doctorId === "string" ? c.body.doctorId.trim() : "";
+  const requestedPatientQuery = typeof c.body?.patientQuery === "string" ? c.body.patientQuery.trim() : "";
+
+  c.db.users.forEach((u) => {
+    if (
+      u.id === "00000000-0000-0000-0000-000000000001" ||
+      u.id === "00000000-0000-0000-0000-000000000002" ||
+      u.id === MOCK_DEMO_PATIENT_ID ||
+      u.id === MOCK_DEMO_PATIENT2_ID
+    ) {
+      u.active = true;
+    }
+  });
+  const defaultDoc = c.db.doctors.find((d) => d.id === D1);
+  if (defaultDoc) defaultDoc.active = true;
+
+  const doc = requestedDoctorId
+    ? find(c.db.doctors, requestedDoctorId)
+    : c.db.doctors.find((d) => d.id === D1 && d.active) ?? c.db.doctors.find((d) => d.active);
+  need(doc, 409, "No active doctor available");
+  need(doc!.active, 409, "Doctor inactive");
+  const doctorUser = c.db.users.find((u) => u.id === doc!.userId);
+  const doctorName = doctorUser?.name ?? "Bác sĩ trình diễn";
+
+  let primaryPatient: MUser | undefined;
+  if (!requestedPatientQuery) {
+    primaryPatient = c.db.users.find((u) => u.id === MOCK_DEMO_PATIENT_ID);
+    need(primaryPatient, 404, "Patient account not found");
+  } else {
+    const patients = c.db.users.filter((u) => u.roles.includes("PATIENT"));
+    let matches: MUser[];
+    if (ACCOUNT_UUID.test(requestedPatientQuery)) {
+      matches = patients.filter((u) => u.id.toLowerCase() === requestedPatientQuery.toLowerCase());
+    } else if (ACCOUNT_EMAIL.test(requestedPatientQuery)) {
+      const email = requestedPatientQuery.toLowerCase();
+      matches = patients.filter((u) => u.email.toLowerCase() === email);
+    } else {
+      const phone = normalizePhone(requestedPatientQuery);
+      if (phone) {
+        matches = patients.filter((u) => u.phone && normalizePhone(u.phone) === phone);
+      } else {
+        const qLower = requestedPatientQuery.toLowerCase();
+        matches = patients.filter((u) => (mockUsername(u) ?? "").toLowerCase() === qLower);
+      }
+    }
+    need(matches.length > 0, 404, "Patient account not found");
+    need(matches.length === 1, 409, "Multiple accounts match; use exact account ID");
+    need(matches[0].active, 409, "Patient account is disabled");
+    primaryPatient = matches[0];
+  }
+
+  const secondaryCandidateId =
+    primaryPatient!.id === MOCK_DEMO_PATIENT2_ID ? MOCK_DEMO_PATIENT_ID : MOCK_DEMO_PATIENT2_ID;
+  const secondaryCandidate = c.db.users.find((u) => u.id === secondaryCandidateId && u.active);
+  const secondaryPatient = secondaryCandidate ?? primaryPatient!;
+
+  c.db.avail = [];
+  c.db.timeoff = [];
+  c.db.slots = [];
+  c.db.appts = [];
+  c.db.tickets = [];
+  c.db.records = [];
+  c.db.rx = [];
+  c.db.sessions = [];
+  c.db.notifs = [];
+  c.db.idem = {};
+
+  const nowMin = Math.floor(c.now / MIN) * MIN;
+  const today = dayKey(new Date(nowMin));
+  const dayStart = Date.parse(startOfDayIso(today));
+  const dayEnd = dayStart + 86400_000;
+
+  const sameDayStart = (preferredMs: number, durMin: number, fallbackMs: number) => {
+    const durMs = durMin * MIN;
+    if (preferredMs >= dayStart && preferredMs + durMs <= dayEnd) return preferredMs;
+    if (fallbackMs >= dayStart && fallbackMs + durMs <= dayEnd) return fallbackMs;
+    return Math.max(dayStart, dayEnd - durMs);
+  };
+
+  const ensureSlot = (
+    preferredMs: number,
+    durMin: number,
+    mode: "IN_PERSON" | "REMOTE",
+    shiftBackward = false,
+  ): MSlot => {
+    const durMs = durMin * MIN;
+    let startMs = preferredMs;
+    for (let i = 0; i < 20; i++) {
+      const startIso = new Date(startMs).toISOString();
+      const endIso = new Date(startMs + durMs).toISOString();
+      const existing = c.db.slots.find(
+        (s) => s.doctorId === doc!.id && s.startAt === startIso && s.endAt === endIso,
+      );
+      if (!existing) {
+        const av: MAvail = {
+          id: mid(),
+          doctorId: doc!.id,
+          startAt: startIso,
+          endAt: endIso,
+          slotMinutes: durMin,
+          mode,
+        };
+        const slot: MSlot = {
+          id: mid(),
+          availabilityId: av.id,
+          doctorId: doc!.id,
+          startAt: startIso,
+          endAt: endIso,
+          mode,
+        };
+        c.db.avail.push(av);
+        c.db.slots.push(slot);
+        return slot;
+      }
+      if (existing.mode === mode) return existing;
+      startMs += shiftBackward ? -MIN : MIN;
+    }
+    throw new P(409, "Could not allocate demo slot");
+  };
+
+  const summaries: {
+    id: string;
+    mode: string;
+    status: string;
+    startAt: string;
+    endAt: string;
+    doctorId: string;
+    patientId: string;
+    patientLabel: string;
+    scenario: string;
+    telehealthSessionId: string | null;
+    telehealthStatus: string | null;
+    queuePosition: number | null;
+  }[] = [];
+
+  // 1. Video call sẵn sàng ngay (CONFIRMED + WAITING session)
+  const videoStart = nowMin - MIN >= dayStart ? nowMin - MIN : nowMin;
+  const videoSlot = ensureSlot(videoStart, 15, "REMOTE", true);
+  const videoAppt: MAppt = {
+    id: mid(),
+    patientId: primaryPatient!.id,
+    doctorId: doc!.id,
+    slotId: videoSlot.id,
+    startAt: videoSlot.startAt,
+    endAt: videoSlot.endAt,
+    mode: "REMOTE",
+    status: "CONFIRMED",
+    version: 0,
+    cancellationReason: null,
+    encounterId: null,
+  };
+  c.db.appts.push(videoAppt);
+  const videoSession = {
+    id: mid(),
+    appointmentId: videoAppt.id,
+    status: "WAITING",
+    version: 1,
+    patientAdmitted: true,
+  };
+  c.db.sessions.push(videoSession);
+  summaries.push({
+    id: videoAppt.id,
+    mode: "REMOTE",
+    status: "CONFIRMED",
+    startAt: videoAppt.startAt,
+    endAt: videoAppt.endAt,
+    doctorId: doc!.id,
+    patientId: primaryPatient!.id,
+    patientLabel: mockPatientLabel(primaryPatient!),
+    scenario: "Video call sẵn sàng ngay (WAITING)",
+    telehealthSessionId: videoSession.id,
+    telehealthStatus: "WAITING",
+    queuePosition: null,
+  });
+
+  // 2. Sẵn sàng Check-in & báo chậm
+  const videoStartMs = Date.parse(videoSlot.startAt);
+  const videoEndMs = Date.parse(videoSlot.endAt);
+  const checkinStart = sameDayStart(videoEndMs, 20, videoStartMs - 20 * MIN);
+  const checkinSlot = ensureSlot(checkinStart, 20, "IN_PERSON");
+  const earlierAnchor = Math.min(videoStartMs, Date.parse(checkinSlot.startAt));
+  const laterAnchor = Math.max(videoEndMs, Date.parse(checkinSlot.endAt));
+  const checkinAppt: MAppt = {
+    id: mid(),
+    patientId: secondaryPatient.id,
+    doctorId: doc!.id,
+    slotId: checkinSlot.id,
+    startAt: checkinSlot.startAt,
+    endAt: checkinSlot.endAt,
+    mode: "IN_PERSON",
+    status: "CONFIRMED",
+    version: 0,
+    cancellationReason: null,
+    encounterId: null,
+  };
+  c.db.appts.push(checkinAppt);
+  summaries.push({
+    id: checkinAppt.id,
+    mode: "IN_PERSON",
+    status: "CONFIRMED",
+    startAt: checkinAppt.startAt,
+    endAt: checkinAppt.endAt,
+    doctorId: doc!.id,
+    patientId: secondaryPatient.id,
+    patientLabel: mockPatientLabel(secondaryPatient),
+    scenario: "Sẵn sàng Check-in & báo chậm",
+    telehealthSessionId: null,
+    telehealthStatus: null,
+    queuePosition: null,
+  });
+
+  // 3. Đã check-in trong hàng đợi #1
+  const queuedStart = sameDayStart(earlierAnchor - 20 * MIN, 20, laterAnchor);
+  const queuedSlot = ensureSlot(queuedStart, 20, "IN_PERSON");
+  const queuedAppt: MAppt = {
+    id: mid(),
+    patientId: primaryPatient!.id,
+    doctorId: doc!.id,
+    slotId: queuedSlot.id,
+    startAt: queuedSlot.startAt,
+    endAt: queuedSlot.endAt,
+    mode: "IN_PERSON",
+    status: "CHECKED_IN",
+    version: 1,
+    cancellationReason: null,
+    encounterId: null,
+  };
+  c.db.appts.push(queuedAppt);
+  c.db.tickets.push({
+    id: mid(),
+    appointmentId: queuedAppt.id,
+    doctorId: doc!.id,
+    patientId: primaryPatient!.id,
+    position: 1,
+    status: "WAITING",
+    version: 0,
+    checkedInAt: new Date(nowMin).toISOString(),
+    day: dayKey(queuedAppt.startAt),
+  });
+  summaries.push({
+    id: queuedAppt.id,
+    mode: "IN_PERSON",
+    status: "CHECKED_IN",
+    startAt: queuedAppt.startAt,
+    endAt: queuedAppt.endAt,
+    doctorId: doc!.id,
+    patientId: primaryPatient!.id,
+    patientLabel: mockPatientLabel(primaryPatient!),
+    scenario: "Đã check-in — hàng đợi #1 chờ gọi",
+    telehealthSessionId: null,
+    telehealthStatus: null,
+    queuePosition: 1,
+  });
+
+  // 4. Đang khám (IN_PROGRESS REMOTE, session ENDED)
+  const inProgStart = sameDayStart(earlierAnchor - 45 * MIN, 20, laterAnchor + 20 * MIN);
+  const inProgSlot = ensureSlot(inProgStart, 20, "REMOTE");
+  const inProgEncounterId = mid();
+  const inProgAppt: MAppt = {
+    id: mid(),
+    patientId: secondaryPatient.id,
+    doctorId: doc!.id,
+    slotId: inProgSlot.id,
+    startAt: inProgSlot.startAt,
+    endAt: inProgSlot.endAt,
+    mode: "REMOTE",
+    status: "IN_PROGRESS",
+    version: 2,
+    cancellationReason: null,
+    encounterId: inProgEncounterId,
+  };
+  c.db.appts.push(inProgAppt);
+  const endedSession = {
+    id: mid(),
+    appointmentId: inProgAppt.id,
+    status: "ENDED",
+    version: 2,
+    patientAdmitted: true,
+  };
+  c.db.sessions.push(endedSession);
+  summaries.push({
+    id: inProgAppt.id,
+    mode: "REMOTE",
+    status: "IN_PROGRESS",
+    startAt: inProgAppt.startAt,
+    endAt: inProgAppt.endAt,
+    doctorId: doc!.id,
+    patientId: secondaryPatient.id,
+    patientLabel: mockPatientLabel(secondaryPatient),
+    scenario: "Đang khám — chờ chốt bệnh án & kê đơn",
+    telehealthSessionId: endedSession.id,
+    telehealthStatus: "ENDED",
+    queuePosition: null,
+  });
+
+  // 5. Hoàn tất kèm bệnh án FINAL & đơn thuốc ISSUED
+  const completedStart = sameDayStart(earlierAnchor - 75 * MIN, 20, laterAnchor + 40 * MIN);
+  const completedSlot = ensureSlot(completedStart, 20, "IN_PERSON");
+  const completedEncounterId = mid();
+  const completedAppt: MAppt = {
+    id: mid(),
+    patientId: primaryPatient!.id,
+    doctorId: doc!.id,
+    slotId: completedSlot.id,
+    startAt: completedSlot.startAt,
+    endAt: completedSlot.endAt,
+    mode: "IN_PERSON",
+    status: "COMPLETED",
+    version: 4,
+    cancellationReason: null,
+    encounterId: completedEncounterId,
+  };
+  c.db.appts.push(completedAppt);
+  c.db.records.push({
+    id: mid(),
+    encounterId: completedEncounterId,
+    appointmentId: completedAppt.id,
+    patientId: primaryPatient!.id,
+    doctorId: doc!.id,
+    version: 1,
+    status: "FINAL",
+    createdAt: completedAppt.endAt,
+    updatedAt: completedAppt.endAt,
+    supersedesId: null,
+    amendmentReason: null,
+    content: JSON.stringify({
+      v: 1,
+      symptoms: "Ho khan, sổ mũi 3 ngày, không sốt.",
+      diagnosis: "Viêm mũi họng cấp",
+      plan: "Nghỉ ngơi, uống đủ nước, tái khám nếu sốt trên 38.5°C.",
+      notes: "",
+      vitals: { bloodPressure: "120/80", heartRate: "78", temperature: "36.8", weight: "54", height: "160" },
+    }),
+  });
+  c.db.rx.push({
+    id: mid(),
+    encounterId: completedEncounterId,
+    patientId: primaryPatient!.id,
+    doctorId: doc!.id,
+    status: "ISSUED",
+    version: 1,
+    issuedAt: completedAppt.endAt,
+    items: [
+      {
+        medicineName: "Paracetamol 500mg",
+        doseText: "1 viên",
+        route: "Uống",
+        frequency: "Khi sốt, cách nhau >= 6 giờ",
+        durationText: "3 ngày",
+      },
+    ],
+  });
+  summaries.push({
+    id: completedAppt.id,
+    mode: "IN_PERSON",
+    status: "COMPLETED",
+    startAt: completedAppt.startAt,
+    endAt: completedAppt.endAt,
+    doctorId: doc!.id,
+    patientId: primaryPatient!.id,
+    patientLabel: mockPatientLabel(primaryPatient!),
+    scenario: "Hoàn tất kèm bệnh án FINAL & đơn thuốc",
+    telehealthSessionId: null,
+    telehealthStatus: null,
+    queuePosition: null,
+  });
+
+  // 6. Đã hủy
+  const cancelStart = sameDayStart(earlierAnchor - 100 * MIN, 20, laterAnchor + 60 * MIN);
+  const cancelSlot = ensureSlot(cancelStart, 20, "IN_PERSON");
+  const cancelAppt: MAppt = {
+    id: mid(),
+    patientId: secondaryPatient.id,
+    doctorId: doc!.id,
+    slotId: cancelSlot.id,
+    startAt: cancelSlot.startAt,
+    endAt: cancelSlot.endAt,
+    mode: "IN_PERSON",
+    status: "CANCELLED",
+    version: 1,
+    cancellationReason: "Bận việc đột xuất",
+    encounterId: null,
+  };
+  c.db.appts.push(cancelAppt);
+  summaries.push({
+    id: cancelAppt.id,
+    mode: "IN_PERSON",
+    status: "CANCELLED",
+    startAt: cancelAppt.startAt,
+    endAt: cancelAppt.endAt,
+    doctorId: doc!.id,
+    patientId: secondaryPatient.id,
+    patientLabel: mockPatientLabel(secondaryPatient),
+    scenario: "Đã hủy lịch (có lý do)",
+    telehealthSessionId: null,
+    telehealthStatus: null,
+    queuePosition: null,
+  });
+
+  // 7. Vắng mặt
+  const noShowStart = sameDayStart(earlierAnchor - 125 * MIN, 20, laterAnchor + 80 * MIN);
+  const noShowSlot = ensureSlot(noShowStart, 20, "IN_PERSON");
+  const noShowAppt: MAppt = {
+    id: mid(),
+    patientId: secondaryPatient.id,
+    doctorId: doc!.id,
+    slotId: noShowSlot.id,
+    startAt: noShowSlot.startAt,
+    endAt: noShowSlot.endAt,
+    mode: "IN_PERSON",
+    status: "NO_SHOW",
+    version: 1,
+    cancellationReason: null,
+    encounterId: null,
+    noShowReason: "PATIENT_ABSENT",
+  };
+  c.db.appts.push(noShowAppt);
+  summaries.push({
+    id: noShowAppt.id,
+    mode: "IN_PERSON",
+    status: "NO_SHOW",
+    startAt: noShowAppt.startAt,
+    endAt: noShowAppt.endAt,
+    doctorId: doc!.id,
+    patientId: secondaryPatient.id,
+    patientLabel: mockPatientLabel(secondaryPatient),
+    scenario: "Vắng mặt (No-show)",
+    telehealthSessionId: null,
+    telehealthStatus: null,
+    queuePosition: null,
+  });
+
+  // 8. Ca tương lai (7 ngày) + lịch từ xa >2h tới
+  let futureSlotsCreated = 0;
+  for (let offset = 1; offset <= 7; offset++) {
+    const day = addDays(today, offset);
+    const holiday = (c.db.clinicHolidays ?? []).find((h) => h.startDate <= day && day <= h.endDate);
+    let opensAt: string | null = null;
+    let closesAt: string | null = null;
+    if (holiday) {
+      if (holiday.closed) continue;
+      opensAt = holiday.opensAt;
+      closesAt = holiday.closesAt;
+    } else {
+      const dow = ((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+      const dh = c.db.clinicHours.find((x) => x.dayOfWeek === dow);
+      opensAt = dh?.opensAt ?? null;
+      closesAt = dh?.closesAt ?? null;
+    }
+    if (!opensAt || !closesAt) continue;
+
+    const addShift = (shiftFrom: string, shiftTo: string, mode: "IN_PERSON" | "REMOTE") => {
+      const from = opensAt! > shiftFrom ? opensAt! : shiftFrom;
+      const to = closesAt! < shiftTo ? closesAt! : shiftTo;
+      if (from >= to) return;
+      const startIso = localToIso(day, from);
+      const rawEndMs = Date.parse(localToIso(day, to));
+      const startMs = Date.parse(startIso);
+      const mins = Math.floor((rawEndMs - startMs) / MIN);
+      if (mins < 20) return;
+      const alignedEndIso = new Date(startMs + Math.floor(mins / 20) * 20 * MIN).toISOString();
+      const av: MAvail = {
+        id: mid(),
+        doctorId: doc!.id,
+        startAt: startIso,
+        endAt: alignedEndIso,
+        slotMinutes: 20,
+        mode,
+      };
+      const newSlots = genSlots(av);
+      c.db.avail.push(av);
+      c.db.slots.push(...newSlots);
+      futureSlotsCreated += newSlots.length;
+    };
+    addShift("08:00", "12:00", "IN_PERSON");
+    addShift("13:00", "17:00", "REMOTE");
+  }
+
+  const tomorrow14Iso = localToIso(addDays(today, 1), "14:00");
+  const minUpcomingMs = nowMin + 3 * 3600_000;
+  const searchFromMs = Math.max(Date.parse(tomorrow14Iso), minUpcomingMs);
+  const pickedRemote =
+    c.db.slots
+      .filter((s) => s.doctorId === doc!.id && s.mode === "REMOTE" && Date.parse(s.startAt) >= searchFromMs)
+      .sort((a, b) => a.startAt.localeCompare(b.startAt))[0] ??
+    c.db.slots
+      .filter((s) => s.doctorId === doc!.id && s.mode === "REMOTE" && Date.parse(s.startAt) >= minUpcomingMs)
+      .sort((a, b) => a.startAt.localeCompare(b.startAt))[0] ??
+    ensureSlot(Math.floor(searchFromMs / MIN) * MIN, 20, "REMOTE");
+
+  const upcomingAppt: MAppt = {
+    id: mid(),
+    patientId: primaryPatient!.id,
+    doctorId: doc!.id,
+    slotId: pickedRemote.id,
+    startAt: pickedRemote.startAt,
+    endAt: pickedRemote.endAt,
+    mode: "REMOTE",
+    status: "CONFIRMED",
+    version: 0,
+    cancellationReason: null,
+    encounterId: null,
+  };
+  c.db.appts.push(upcomingAppt);
+  summaries.push({
+    id: upcomingAppt.id,
+    mode: "REMOTE",
+    status: "CONFIRMED",
+    startAt: upcomingAppt.startAt,
+    endAt: upcomingAppt.endAt,
+    doctorId: doc!.id,
+    patientId: primaryPatient!.id,
+    patientLabel: mockPatientLabel(primaryPatient!),
+    scenario: "Lịch từ xa sắp tới (>2h) — test đổi/hủy lịch",
+    telehealthSessionId: null,
+    telehealthStatus: null,
+    queuePosition: null,
+  });
+
+  audit(c.db, c.actor.id, "DEMO_DATA_RESET", doc!.id, c.now);
+  return {
+    resetAt: new Date(c.now).toISOString(),
+    doctorId: doc!.id,
+    doctorName,
+    primaryPatientId: primaryPatient!.id,
+    primaryPatientLabel: mockPatientLabel(primaryPatient!),
+    videoCallAppointmentId: videoAppt.id,
+    videoCallSessionId: videoSession.id,
+    videoCallWindowEndsAt: new Date(Date.parse(videoAppt.startAt) + 15 * MIN).toISOString(),
+    createdAppointments: summaries.length,
+    futureSlotsCreated,
+    appointments: summaries,
+  };
+}
+
+on("GET", "/admin/demo/status", (c) => {
+  req(c.actor, "ADMINISTRATOR");
+  const patients = c.db.users
+    .filter((u) => u.roles.includes("PATIENT"))
+    .sort((a, b) => {
+      const rank = (id: string) =>
+        id === MOCK_DEMO_PATIENT_ID ? 0 : id === MOCK_DEMO_PATIENT2_ID ? 1 : 2;
+      const r = rank(a.id) - rank(b.id);
+      if (r !== 0) return r;
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return a.name.localeCompare(b.name, "vi") || a.id.localeCompare(b.id);
+    })
+    .slice(0, 100)
+    .map((u) => ({
+      id: u.id,
+      displayName: u.name,
+      username: mockUsername(u),
+      email: u.email || null,
+      phone: u.phone ?? null,
+      active: u.active,
+      demoAccount: u.id === MOCK_DEMO_PATIENT_ID || u.id === MOCK_DEMO_PATIENT2_ID,
+    }));
+  return {
+    enabled: true,
+    defaultDoctorId: D1,
+    defaultPatientId: MOCK_DEMO_PATIENT_ID,
+    defaultPatientEmail: "patient@example.test",
+    defaultSecondaryPatientEmail: "patient2@example.test",
+    patients,
+  };
+});
+
+on("POST", "/admin/demo/reset", async (c) => {
+  req(c.actor, "ADMINISTRATOR");
+  await syncClearSignals();
+  return resetMockDemoData(c);
+});
+
 export async function mockFetch(input: string, init: RequestInit): Promise<Response> {
-  await new Promise((r) => setTimeout(r, 80 + Math.random() * 150));
   const url = new URL(input, "http://mock.local");
   const path = url.pathname.replace(/^\/api/, "");
   const method = (init.method ?? "GET").toUpperCase();
+  const isSignalRoute = path.endsWith("/signals");
+  if (!isSignalRoute) {
+    await new Promise((r) => setTimeout(r, 80 + Math.random() * 150));
+  }
   const headers = new Headers(init.headers);
   try {
-    const db = getDb();
+    const db = await syncPullDb();
     const token = (headers.get("Authorization") ?? "").replace("Bearer mock.", "");
     const u = db.users.find((x) => x.id === token);
     need(u, 401, "Invalid identity");
     need(u!.active, 403, "Account disabled");
     const now = Date.now();
     // Outbox giả lập: PENDING → SENT sau ~2,5 giây.
+    let notifsChanged = false;
     db.notifs.forEach((job) => {
       if (job.status !== "PENDING" || now < job.sendAt) return;
+      notifsChanged = true;
       const appointment = db.appts.find(a => a.id === job.appointmentId);
       if (job.eventType === "DELAY_NOTICE" && appointment &&
         (job.appointmentVersion !== appointment.version || !canSendDelayNotice(appointment, now) ||
@@ -1164,8 +1798,12 @@ export async function mockFetch(input: string, init: RequestInit): Promise<Respo
         (method === "PUT" && /\/(record|prescriptions\/[^/]+)$/.test(path)) ||
         (method === "POST" && (/^\/appointments$/.test(path) || /^\/encounters\/[^/]+\/prescriptions$/.test(path)));
       if (isCommand) need(headers.get("Idempotency-Key"),400,"Valid Idempotency-Key required");
-      const out = h({ db, actor: { id: u!.id, roles: u!.roles }, body, query: url.searchParams, params: match.slice(1), headers, now });
-      persist();
+      const out = await h({ db, actor: { id: u!.id, roles: u!.roles }, body, query: url.searchParams, params: match.slice(1), headers, now });
+      if ((method !== "GET" && !isSignalRoute) || notifsChanged) {
+        await syncPushDb();
+      } else {
+        persist();
+      }
       if (out instanceof Response) return out;
       return out === undefined ? res(204) : res(200, out);
     }

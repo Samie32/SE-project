@@ -77,6 +77,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   AUDIT_EXPORT: "Xuất biên bản kiểm toán CSV",
   AUDIT_INTEGRITY_VERIFIED: "Kiểm chứng toàn vẹn chuỗi kiểm toán",
   AUDIT_ARCHIVE_CREATED: "Niêm phong lô lưu trữ kiểm toán",
+  DEMO_DATA_RESET: "Đặt lại dữ liệu lịch demo chuẩn",
 };
 
 const ACCOUNT_REASON_VI: Record<string, string> = {

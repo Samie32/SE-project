@@ -1,5 +1,6 @@
 // Cơ sở dữ liệu trong bộ nhớ cho chế độ giả lập (chỉ nạp khi VITE_MOCK=true).
 import { addDays, localToIso, todayKey } from "@/core/datetime";
+import { config } from "@/core/config";
 import type { AuditArchiveBatch, NoShowReason, NotificationJob, Role } from "@/core/types";
 import { DEFAULT_CLINIC_HOURS, type ClinicDayHours } from "@/core/clinic-hours";
 
@@ -53,12 +54,22 @@ export interface MNotif extends NotificationJob { sendAt: number }
 
 export interface MHoliday { id: string; startDate: string; endDate: string; name: string; closed: boolean; opensAt: string | null; closesAt: string | null }
 
+export interface MSignal {
+  id: number;
+  sessionId: string;
+  senderId: string;
+  kind: "OFFER" | "ANSWER" | "ICE";
+  payload: string;
+  createdAt: string;
+}
+
 export interface DB {
   clinicHours: ClinicDayHours[];
   clinicHolidays: MHoliday[];
   users: MUser[]; doctors: MDoctor[]; specialties: MSpecialty[]; avail: MAvail[]; timeoff: MTimeOff[]; slots: MSlot[];
   appts: MAppt[]; tickets: MTicket[]; records: MRecord[]; rx: MRx[]; sessions: MSession[]; audit: MAudit[]; notifs: MNotif[];
   auditArchives?: AuditArchiveBatch[];
+  signals?: MSignal[];
   idem: Record<string, { hash: string; status: number; body: unknown }>;
 }
 
@@ -251,4 +262,131 @@ export function resetDb() {
   db = null;
   try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
   getDb();
+}
+
+function isRemoteSyncEnabled(): boolean {
+  return (
+    config.mock &&
+    typeof window !== "undefined" &&
+    /^https?:$/.test(window.location?.protocol ?? "") &&
+    typeof globalThis.fetch === "function"
+  );
+}
+
+export async function syncPushDb(): Promise<void> {
+  persist();
+  if (!isRemoteSyncEnabled() || !db) return;
+  try {
+    await globalThis.fetch("/__mock_db", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(db),
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function syncPullDb(): Promise<DB> {
+  if (!isRemoteSyncEnabled()) return getDb();
+  try {
+    const res = await globalThis.fetch("/__mock_db", { cache: "no-store" });
+    if (res.ok) {
+      const saved = (await res.json()) as DB | null;
+      if (saved && Array.isArray(saved.users)) {
+        db = { ...saved, clinicHours: saved.clinicHours ?? DEFAULT_CLINIC_HOURS };
+        persist();
+        return db;
+      }
+      // Server vừa khởi động lại (/ __mock_db đang null): seed mới thay vì phục hồi sessionStorage cũ từ tab trước.
+      db = seed();
+      await syncPushDb();
+      return db;
+    }
+  } catch {
+    /* ignore */
+  }
+  return getDb();
+}
+
+export async function syncResetDb(): Promise<void> {
+  resetDb();
+  if (!isRemoteSyncEnabled()) return;
+  try {
+    await globalThis.fetch("/__mock_db", { method: "DELETE" });
+    await globalThis.fetch("/__mock_signals", { method: "DELETE" });
+  } catch {
+    /* ignore */
+  }
+}
+
+let inMemorySignalSeq = 0;
+
+export async function syncSendSignal(input: {
+  sessionId: string;
+  senderId: string;
+  kind: "OFFER" | "ANSWER" | "ICE";
+  payload: string;
+}): Promise<void> {
+  if (isRemoteSyncEnabled()) {
+    const res = await globalThis.fetch("/__mock_signals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (res.ok) return;
+  }
+  const current = getDb();
+  const list = current.signals ?? (current.signals = []);
+  list.push({ id: ++inMemorySignalSeq, ...input, createdAt: new Date().toISOString() });
+  if (list.length > 500) current.signals = list.slice(-500);
+}
+
+export async function syncPollSignals(
+  sessionId: string,
+  senderId: string,
+  after: number,
+): Promise<{ id: number; kind: "OFFER" | "ANSWER" | "ICE"; payload: string; createdAt: string }[]> {
+  if (isRemoteSyncEnabled()) {
+    try {
+      const qs = new URLSearchParams({
+        sessionId,
+        senderId,
+        after: String(after),
+      });
+      const res = await globalThis.fetch(`/__mock_signals?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      if (res.ok) return (await res.json()) as MSignal[];
+    } catch {
+      /* ignore */
+    }
+  }
+  const current = getDb();
+  const cutoff = Date.now() - 300_000;
+  return (current.signals ?? [])
+    .filter(
+      (s) =>
+        s.sessionId === sessionId &&
+        s.senderId !== senderId &&
+        s.id > after &&
+        Date.parse(s.createdAt) > cutoff,
+    )
+    .slice(0, 100)
+    .map(({ id, kind, payload, createdAt }) => ({ id, kind, payload, createdAt }));
+}
+
+export async function syncClearSignals(sessionId?: string): Promise<void> {
+  if (isRemoteSyncEnabled()) {
+    try {
+      const q = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+      await globalThis.fetch(`/__mock_signals${q}`, { method: "DELETE" });
+    } catch {
+      /* ignore */
+    }
+  }
+  const current = getDb();
+  current.signals = sessionId
+    ? (current.signals ?? []).filter((s) => s.sessionId !== sessionId)
+    : [];
 }

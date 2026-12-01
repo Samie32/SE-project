@@ -298,3 +298,11 @@
 :root[data-theme="dark"] .th-mirror-btn.on { background: #12233f; border-color: #60a5fa; color: #93c5fd; }
 :root[data-theme="dark"] .th-settings-toggle { background: #141b24; border-color: var(--line-2); color: #ced7e6; }
 :root[data-theme="dark"] .th-settings-toggle:hover { border-color: #60a5fa; background: #12233f; }
+:root[data-theme="dark"] .demo-patient-card { background: #101b2d; border-color: var(--line); }
+:root[data-theme="dark"] .demo-patient-meta { color: #cbd5e1; }
+:root[data-theme="dark"] .demo-patient-meta b { color: #f8fafc; }
+:root[data-theme="dark"] .demo-ready-card { border-color: #245c43 !important; background: linear-gradient(135deg, #0d2219, #131c26); }
+:root[data-theme="dark"] .demo-ready-icon { background: #123325; border-color: #245c43; color: #34d399; }
+:root[data-theme="dark"] .demo-steps,
+:root[data-theme="dark"] .demo-ref-list { color: #cbd5e1; }
+:root[data-theme="dark"] .demo-ref-list svg { color: #34d399; }

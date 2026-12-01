@@ -928,7 +928,11 @@ export function TelehealthRoom({
   if (role === "PATIENT" && st === "CREATED" && !patientWindow) {
     hint = `Phòng chờ mở từ ${formatTime(new Date(startMs - 10 * MIN).toISOString())} đến ${formatTime(new Date(startMs + 15 * MIN).toISOString())}.`;
   }
-  if (role === "PATIENT" && st === "WAITING") hint = "Bạn đã vào phòng chờ. Vui lòng chờ bác sĩ bắt đầu phiên khám.";
+  if (role === "PATIENT" && st === "WAITING") {
+    hint = effectiveToken
+      ? "Bạn đã vào phòng chờ. Vui lòng chờ bác sĩ bắt đầu phiên khám."
+      : "Phòng chờ đã mở. Xác nhận đồng ý và bấm Tham gia phòng chờ để kết nối.";
+  }
   if (role === "DOCTOR" && st === "CREATED") hint = "Chờ bệnh nhân vào phòng chờ (từ 10 phút trước giờ hẹn).";
   if (role === "DOCTOR" && st === "WAITING" && !doctorWindow) {
     hint = `Chỉ bắt đầu trong khoảng ${formatTime(appointment.startAt)}–${formatTime(new Date(startMs + 15 * MIN).toISOString())}.`;

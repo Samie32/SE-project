@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useMatch, useNavigate } from "react-router-dom";
+import { RefreshCw } from "lucide-react";
 import { dayKey, formatDate, formatTime, inJoinWindow, todayKey } from "@/core/datetime";
 import { APPOINTMENT_STATUS, apptCode, patientCode } from "@/core/labels";
 import type { Appointment } from "@/core/types";
@@ -50,6 +51,9 @@ export function DoctorCallLayout() {
               {remote.map((a) => <option key={a.id} value={a.id}>{formatDate(a.startAt)} {formatTime(a.startAt)} · {apptCode(a.id)} · {patientCode(a.patientId)} · {APPOINTMENT_STATUS[a.status].label}</option>)}
             </select>
             {selected && <StatusPill status={selected.status} />}
+            <button type="button" className="btn sm" onClick={() => void reload()} title="Tải lại danh sách lịch">
+              <RefreshCw size={14} aria-hidden /> Làm mới
+            </button>
             {selected?.status === "IN_PROGRESS" && <Link className="btn primary th-topbar-cta" to={`/doctor/consultation/${selected.id}`}>Mở hồ sơ khám</Link>}
           </div>
           {isStaleInProgress && selected && (
@@ -70,7 +74,25 @@ export function DoctorCallLayout() {
               visible={Boolean(roomRoute)}
               onSessionChange={() => void reload()}
             />
-          ) : <Panel><Empty title="Không tìm thấy lịch này" /></Panel>}
+          ) : (
+            <Panel>
+              <Empty
+                title="Không tìm thấy lịch này"
+                text={
+                  remote.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      style={{ marginTop: 10 }}
+                      onClick={() => nav("/doctor/telehealth", { replace: true })}
+                    >
+                      Mở lịch khám từ xa đang hiệu lực
+                    </button>
+                  ) : undefined
+                }
+              />
+            </Panel>
+          )}
         </>
       )}
       </div>

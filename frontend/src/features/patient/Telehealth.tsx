@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { CheckCircle2, FileHeart, Video } from "lucide-react";
+import { CheckCircle2, FileHeart, RefreshCw, Video } from "lucide-react";
 import { useDirectory } from "@/core/directory";
 import { dayKey, formatDate, formatTime, todayKey } from "@/core/datetime";
 import { APPOINTMENT_STATUS, apptCode } from "@/core/labels";
@@ -96,6 +96,9 @@ export function PatientTelehealthPage() {
             )}
             <StatusPill status={selected.status} />
             <span className="mono muted">{apptCode(selected.id)}</span>
+            <button type="button" className="btn sm th-topbar-cta" onClick={() => void reload()} title="Tải lại danh sách lịch">
+              <RefreshCw size={14} aria-hidden /> Làm mới
+            </button>
           </div>
           {isStaleInProgress && (
             <Notice tone="info">

@@ -129,7 +129,8 @@ public final class AuditActionCatalog {
           Map.entry("AUDIT_SEARCH", "Tra cứu nhật ký kiểm toán"),
           Map.entry("AUDIT_EXPORT", "Xuất biên bản kiểm toán CSV"),
           Map.entry("AUDIT_INTEGRITY_VERIFIED", "Kiểm chứng toàn vẹn chuỗi kiểm toán"),
-          Map.entry("AUDIT_ARCHIVE_CREATED", "Niêm phong lô lưu trữ kiểm toán"));
+          Map.entry("AUDIT_ARCHIVE_CREATED", "Niêm phong lô lưu trữ kiểm toán"),
+          Map.entry("DEMO_DATA_RESET", "Đặt lại dữ liệu lịch demo chuẩn"));
 
   private static final Map<String, String> REASON_LABELS_VI =
       Map.of(

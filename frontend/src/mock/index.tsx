@@ -6,7 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { ROLE_LABEL } from "@/core/labels";
 import type { Identity } from "@/core/types";
 import { Logo, MockBanner } from "@/ui";
-import { getDb, resetDb } from "./db";
+import { getDb, syncResetDb } from "./db";
 import { mockFetch } from "./server";
 
 const SESSION_KEY = "clinic_mock_user";
@@ -14,9 +14,10 @@ const SESSION_KEY = "clinic_mock_user";
 export function installMock() {
   setFetchImpl(mockFetch);
   (window as unknown as { __clinicMockReset: () => void }).__clinicMockReset = () => {
-    resetDb();
     sessionStorage.removeItem(SESSION_KEY);
-    location.assign("/");
+    void syncResetDb().finally(() => {
+      location.assign("/");
+    });
   };
 }
 

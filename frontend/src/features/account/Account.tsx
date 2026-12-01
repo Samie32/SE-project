@@ -13,6 +13,7 @@ import {
   MapPin,
   Pencil,
   Phone,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Stethoscope,
@@ -28,6 +29,7 @@ import { formatDate, todayKey } from "@/core/datetime";
 import { useDirectory } from "@/core/directory";
 import { ROLE_LABEL } from "@/core/labels";
 import { useSession } from "@/core/session";
+import { DemoResetSection } from "@/features/admin/DemoReset";
 import { DisplaySettingsSection } from "@/features/settings/SettingsPage";
 import { Field, Notice, PageHead, Panel, Pill, useToast } from "@/ui";
 
@@ -83,14 +85,17 @@ export function AccountPage() {
     (identity?.displayName && identity.displayName !== identity?.username ? identity.displayName : displayName) ||
     identity?.displayName ||
     displayName;
-  const activeTab = params.get("tab") === "settings" ? "settings" : "profile";
-  const switchTab = (tab: "profile" | "settings") => {
+  const isAdmin = roles.includes("ADMINISTRATOR");
+  const rawTab = params.get("tab");
+  const activeTab: "profile" | "settings" | "demo" =
+    rawTab === "settings" ? "settings" : rawTab === "demo" && isAdmin ? "demo" : "profile";
+  const switchTab = (tab: "profile" | "settings" | "demo") => {
     const next = new URLSearchParams(params);
-    if (tab === "settings") {
-      next.set("tab", "settings");
-      next.delete("edit");
-    } else {
+    if (tab === "profile") {
       next.delete("tab");
+    } else {
+      next.set("tab", tab);
+      next.delete("edit");
     }
     setParams(next, { replace: true });
   };
@@ -336,10 +341,23 @@ export function AccountPage() {
         >
           <SlidersHorizontal size={15} aria-hidden /> Cài đặt giao diện
         </button>
+        {isAdmin && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "demo"}
+            className={activeTab === "demo" ? "on" : ""}
+            onClick={() => switchTab("demo")}
+          >
+            <RotateCcw size={15} aria-hidden /> Dữ liệu demo
+          </button>
+        )}
       </div>
 
       {activeTab === "settings" ? (
         <DisplaySettingsSection />
+      ) : activeTab === "demo" ? (
+        <DemoResetSection />
       ) : (
         <>
           <section className="panel account-hero" aria-label="Tổng quan tài khoản">
