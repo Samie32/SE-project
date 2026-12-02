@@ -75,6 +75,55 @@ class DemoResetServiceTest {
     when(db.list(startsWith("SELECT id, mode, start_at, end_at FROM availability"), any(), any(), any()))
         .thenReturn(List.of());
     when(db.count(startsWith("SELECT COUNT(*) FROM slot"), any(), any(), any())).thenReturn(0L);
+    when(db.list(contains("FROM doctor d"), eq(DemoResetService.DEFAULT_DOCTOR_ID)))
+        .thenReturn(
+            List.of(
+                Map.of(
+                    "id",
+                    DemoResetService.DEFAULT_DOCTOR_ID,
+                    "userId",
+                    DemoResetService.DEFAULT_DOCTOR_USER_ID,
+                    "active",
+                    true,
+                    "displayName",
+                    "doctor",
+                    "username",
+                    "doctor",
+                    "emailEncrypted",
+                    CRYPTO.encrypt("doctor@example.test"),
+                    "accountActive",
+                    true),
+                new HashMap<>(
+                    Map.of(
+                        "id",
+                        "20000000-0000-0000-0000-000000000009",
+                        "userId",
+                        "00000000-0000-0000-0000-000000000009",
+                        "active",
+                        true,
+                        "displayName",
+                        "Đặng Bảo Ngọc",
+                        "username",
+                        "bs.ngoc",
+                        "emailEncrypted",
+                        CRYPTO.encrypt("ngoc.bs@clinic.test"),
+                        "phoneEncrypted",
+                        CRYPTO.encrypt("0912345678"),
+                        "accountActive",
+                        true))));
+    when(db.list(contains("FROM doctor_specialty ds")))
+        .thenReturn(
+            List.of(
+                Map.of(
+                    "doctorId",
+                    DemoResetService.DEFAULT_DOCTOR_ID,
+                    "name",
+                    "General practice"),
+                Map.of(
+                    "doctorId",
+                    "20000000-0000-0000-0000-000000000009",
+                    "name",
+                    "Da liễu")));
     when(db.list(
             contains("FROM patient p"),
             eq(DemoResetService.DEFAULT_PATIENT_ID),
@@ -152,6 +201,16 @@ class DemoResetServiceTest {
     assertTrue(status.enabled());
     assertEquals(DemoResetService.DEFAULT_DOCTOR_ID, status.defaultDoctorId());
     assertEquals(DemoResetService.DEFAULT_PATIENT_ID, status.defaultPatientId());
+    assertEquals(2, status.doctors().size());
+    assertTrue(status.doctors().get(0).demoAccount());
+    assertEquals("doctor", status.doctors().get(0).username());
+    assertEquals("doctor@example.test", status.doctors().get(0).email());
+    assertEquals(List.of("General practice"), status.doctors().get(0).specialties());
+    assertFalse(status.doctors().get(1).demoAccount());
+    assertEquals("bs.ngoc", status.doctors().get(1).username());
+    assertEquals("ngoc.bs@clinic.test", status.doctors().get(1).email());
+    assertEquals("0912345678", status.doctors().get(1).phone());
+    assertEquals(List.of("Da liễu"), status.doctors().get(1).specialties());
     assertEquals(4, status.patients().size());
     assertTrue(status.patients().get(0).demoAccount());
     assertEquals("patient@example.test", status.patients().get(0).email());

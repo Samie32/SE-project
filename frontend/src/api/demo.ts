@@ -1,6 +1,19 @@
 import { api } from "@/core/client";
 import type { AppointmentMode, AppointmentStatus, SessionStatus } from "@/core/types";
 
+export interface DemoDoctorOption {
+  id: string;
+  userId: string;
+  displayName: string;
+  username: string | null;
+  email: string | null;
+  phone: string | null;
+  specialties: string[];
+  active: boolean;
+  accountActive: boolean;
+  demoAccount: boolean;
+}
+
 export interface DemoPatientOption {
   id: string;
   displayName: string;
@@ -17,6 +30,7 @@ export interface DemoStatus {
   defaultPatientId: string;
   defaultPatientEmail: string;
   defaultSecondaryPatientEmail: string;
+  doctors: DemoDoctorOption[];
   patients: DemoPatientOption[];
 }
 

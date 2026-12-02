@@ -54,6 +54,11 @@ class DemoResetIntegrationTest {
 
     var status = demoReset.status(admin);
     assertTrue(status.enabled());
+    assertFalse(status.doctors().isEmpty());
+    assertEquals(DemoResetService.DEFAULT_DOCTOR_ID, status.doctors().getFirst().id());
+    assertEquals("doctor", status.doctors().getFirst().username());
+    assertEquals("doctor@example.test", status.doctors().getFirst().email());
+    assertTrue(status.doctors().getFirst().demoAccount());
     assertTrue(status.patients().size() >= 2);
     assertEquals(DemoResetService.DEFAULT_PATIENT_ID, status.patients().getFirst().id());
 

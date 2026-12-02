@@ -101,12 +101,18 @@ describe("DemoResetPage & mock /api/admin/demo/reset", () => {
 
     // Kiểm tra sự kiện kiểm toán DEMO_DATA_RESET đã được ghi
     setTokenGetter(() => `mock.${ADMIN_ID}`);
-    const statusRes = await api.get<{ enabled: boolean; patients: unknown[] }>("/admin/demo/status");
+    const statusRes = await api.get<{
+      enabled: boolean;
+      doctors: { id: string; username: string | null }[];
+      patients: unknown[];
+    }>("/admin/demo/status");
     await waitFor(() => expect(statusRes.enabled).toBe(true));
+    expect(statusRes.doctors.length).toBeGreaterThanOrEqual(2);
+    expect(statusRes.doctors[0].username).toBe("doctor");
     expect(statusRes.patients.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("hiển thị thông tin các tài khoản bệnh nhân đăng ký để chọn vào video call", async () => {
+  it("hiển thị tên tài khoản của bác sĩ và bệnh nhân đăng ký để chọn vào video call", async () => {
     const customPatientId = "30000000-0000-0000-0000-000000000077";
     getDb().users.push({
       id: customPatientId,
@@ -127,6 +133,16 @@ describe("DemoResetPage & mock /api/admin/demo/reset", () => {
         </ToastProvider>
       </MemoryRouter>,
     );
+
+    const doctorSelect = (await screen.findByLabelText(/Bác sĩ trình diễn/)) as HTMLSelectElement;
+    await waitFor(() => expect(doctorSelect.options.length).toBe(2));
+    expect(doctorSelect.textContent).toContain("@doctor");
+    expect(doctorSelect.textContent).toContain("@doctor2");
+
+    fireEvent.change(doctorSelect, { target: { value: "20000000-0000-0000-0000-000000000002" } });
+    expect(await screen.findByText("Tài khoản bác sĩ")).toBeTruthy();
+    expect(screen.getByText("doctor2")).toBeTruthy();
+    expect(screen.getByText("doctor2@example.test")).toBeTruthy();
 
     const patientSelect = (await screen.findByLabelText(/Bệnh nhân vào video call/)) as HTMLSelectElement;
     await waitFor(() => expect(patientSelect.options.length).toBe(3));

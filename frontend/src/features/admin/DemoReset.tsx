@@ -4,6 +4,7 @@ import { CheckCircle2, RefreshCw, RotateCcw, Sparkles, Video } from "lucide-reac
 import {
   getDemoStatus,
   resetDemoData,
+  type DemoDoctorOption,
   type DemoPatientOption,
   type DemoResetResult,
 } from "@/api/demo";
@@ -22,6 +23,20 @@ import {
   useToast,
 } from "@/ui";
 
+function formatDoctorDisplayName(displayName: string): string {
+  return /^BS\.\s/i.test(displayName) ? displayName : `BS. ${displayName}`;
+}
+
+function formatDoctorOption(d: DemoDoctorOption): string {
+  const name = formatDoctorDisplayName(d.displayName);
+  const account = d.username ? `@${d.username}` : d.email ?? "";
+  const spec = d.specialties.length > 0 ? d.specialties.join(", ") : "";
+  const details = [account, spec].filter(Boolean).join(" · ");
+  const tag = d.demoAccount ? "Demo" : "Bác sĩ";
+  const statusSuffix = !d.active ? " · Tạm ngưng" : !d.accountActive ? " · Đã khóa" : "";
+  return `${name}${details ? ` — ${details}` : ""} [${tag}${statusSuffix}]`;
+}
+
 function formatPatientOption(p: DemoPatientOption): string {
   const contact = [p.email, p.phone].filter(Boolean).join(" · ");
   const tag = p.demoAccount ? "Demo" : "Đăng ký";
@@ -33,23 +48,52 @@ export function DemoResetSection() {
   const dir = useDirectory();
   const toast = useToast();
   const statusQuery = useAsync(getDemoStatus, []);
-  const activeDoctors = dir.doctors.filter((d) => d.active);
+  const doctors: DemoDoctorOption[] =
+    statusQuery.data?.doctors ??
+    dir.doctors.map((d) => ({
+      id: d.id,
+      userId: d.userId ?? "",
+      displayName: d.displayName ?? dir.doctorName(d.id),
+      username: null,
+      email: null,
+      phone: null,
+      specialties: d.specialtyIds
+        .map((sid) => dir.specialties.find((s) => s.id === sid)?.name)
+        .filter((name): name is string => Boolean(name)),
+      active: d.active,
+      accountActive: true,
+      demoAccount: d.id === statusQuery.data?.defaultDoctorId,
+    }));
   const patients = statusQuery.data?.patients ?? [];
 
   const [doctorId, setDoctorId] = useState("");
+  const [doctorFilter, setDoctorFilter] = useState("");
   const [patientId, setPatientId] = useState("");
   const [patientFilter, setPatientFilter] = useState("");
-  const [refreshingPatients, setRefreshingPatients] = useState(false);
+  const [refreshingAccounts, setRefreshingAccounts] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resetError, setResetError] = useState("");
   const [result, setResult] = useState<DemoResetResult | null>(null);
 
+  const doctorNeedle = doctorFilter.trim().toLowerCase();
+  const filteredDoctors = doctorNeedle
+    ? doctors.filter((d) =>
+        [d.displayName, d.username, d.email, d.phone, ...d.specialties, d.id]
+          .filter(Boolean)
+          .some((val) => val!.toLowerCase().includes(doctorNeedle)),
+      )
+    : doctors;
+
   const selectedDoctorId =
-    doctorId ||
-    (activeDoctors.some((d) => d.id === statusQuery.data?.defaultDoctorId)
+    (doctorId && filteredDoctors.some((d) => d.id === doctorId) ? doctorId : "") ||
+    (statusQuery.data?.defaultDoctorId &&
+    filteredDoctors.some((d) => d.id === statusQuery.data?.defaultDoctorId)
       ? statusQuery.data?.defaultDoctorId ?? ""
-      : activeDoctors[0]?.id ?? "");
+      : filteredDoctors.find((d) => d.active && d.accountActive)?.id ?? filteredDoctors[0]?.id ?? "");
+
+  const selectedDoctor = doctors.find((d) => d.id === selectedDoctorId) ?? null;
+  const doctorReady = selectedDoctor === null || (selectedDoctor.active && selectedDoctor.accountActive);
 
   const needle = patientFilter.trim().toLowerCase();
   const filteredPatients = needle
@@ -68,23 +112,25 @@ export function DemoResetSection() {
       : filteredPatients[0]?.id ?? "");
 
   const selectedPatient = patients.find((p) => p.id === selectedPatientId) ?? null;
-  const selectedDoctorName = selectedDoctorId
-    ? dir.doctorName(selectedDoctorId)
-    : "Bác sĩ mặc định";
+  const selectedDoctorName = selectedDoctor
+    ? `${formatDoctorDisplayName(selectedDoctor.displayName)}${selectedDoctor.username ? ` (@${selectedDoctor.username})` : ""}`
+    : selectedDoctorId
+      ? dir.doctorName(selectedDoctorId)
+      : "Bác sĩ mặc định";
   const confirmTargetSummary = selectedPatient
     ? ` Bác sĩ: ${selectedDoctorName} · Bệnh nhân video call: ${selectedPatient.displayName}${selectedPatient.email ? ` (${selectedPatient.email})` : ""}.`
     : "";
 
-  const handleRefreshPatients = async () => {
-    setRefreshingPatients(true);
+  const handleRefreshAccounts = async () => {
+    setRefreshingAccounts(true);
     try {
       const fresh = await getDemoStatus();
       statusQuery.setData(fresh);
-      toast.success("Đã cập nhật danh sách tài khoản bệnh nhân.");
+      toast.success("Đã cập nhật danh sách tài khoản.");
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
-      setRefreshingPatients(false);
+      setRefreshingAccounts(false);
     }
   };
 
@@ -139,27 +185,110 @@ export function DemoResetSection() {
           >
             <div className="demo-grid">
               <Field
-                label="Bác sĩ trình diễn"
-                hint="Mặc định dùng bác sĩ demo đầu tiên."
+                label={
+                  doctors.length > 0
+                    ? `Bác sĩ trình diễn (${doctors.length} tài khoản)`
+                    : "Bác sĩ trình diễn"
+                }
+                hint="Mặc định ưu tiên bác sĩ demo đầu tiên; xem tên đăng nhập (username) bên dưới để vào đúng tài khoản bác sĩ."
               >
                 {(id) => (
-                  <select
-                    id={id}
-                    className="field"
-                    value={selectedDoctorId}
-                    disabled={busy || activeDoctors.length === 0}
-                    onChange={(e) => setDoctorId(e.target.value)}
-                  >
-                    {activeDoctors.length === 0 ? (
-                      <option value="">Không có bác sĩ đang hoạt động</option>
-                    ) : (
-                      activeDoctors.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {dir.doctorName(d.id)} — {dir.doctorSpecialties(d.id)}
-                        </option>
-                      ))
+                  <>
+                    {doctors.length > 6 && (
+                      <input
+                        type="search"
+                        className="field demo-patient-filter"
+                        aria-label="Lọc nhanh tài khoản bác sĩ"
+                        placeholder="Lọc nhanh bác sĩ theo tên, username, email, chuyên khoa…"
+                        value={doctorFilter}
+                        disabled={busy || refreshingAccounts}
+                        onChange={(e) => setDoctorFilter(e.target.value)}
+                      />
                     )}
-                  </select>
+                    <div className="demo-select-row">
+                      <select
+                        id={id}
+                        className="field"
+                        value={selectedDoctorId}
+                        disabled={
+                          busy ||
+                          refreshingAccounts ||
+                          (doctors.length > 0 && filteredDoctors.length === 0)
+                        }
+                        onChange={(e) => setDoctorId(e.target.value)}
+                      >
+                        {doctors.length === 0 ? (
+                          <option value="">Mặc định (doctor)</option>
+                        ) : filteredDoctors.length === 0 ? (
+                          <option value="">Không tìm thấy tài khoản bác sĩ phù hợp.</option>
+                        ) : (
+                          filteredDoctors.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {formatDoctorOption(d)}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn sm soft"
+                        disabled={busy || refreshingAccounts}
+                        onClick={() => void handleRefreshAccounts()}
+                        aria-label="Làm mới danh sách tài khoản bác sĩ"
+                      >
+                        <RefreshCw size={14} aria-hidden /> Làm mới
+                      </button>
+                    </div>
+                    {selectedDoctor && (
+                      <div className="demo-patient-card" aria-live="polite">
+                        <div className="demo-patient-head">
+                          <strong>{formatDoctorDisplayName(selectedDoctor.displayName)}</strong>
+                          <span className="demo-patient-badges">
+                            <span className={selectedDoctor.demoAccount ? "pill info" : "pill ok"}>
+                              {selectedDoctor.demoAccount ? "Tài khoản demo" : "Tài khoản bác sĩ"}
+                            </span>
+                            <span className={doctorReady ? "pill ok" : "pill bad"}>
+                              {!selectedDoctor.active
+                                ? "Tạm ngưng"
+                                : !selectedDoctor.accountActive
+                                  ? "Đã khóa"
+                                  : "Đang hoạt động"}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="demo-patient-meta">
+                          <span>
+                            Username: <code>{selectedDoctor.username ?? "Chưa có"}</code>
+                          </span>
+                          <span>
+                            Email: <b>{selectedDoctor.email ?? "Chưa có"}</b>
+                          </span>
+                          <span>
+                            Chuyên khoa:{" "}
+                            <b>
+                              {selectedDoctor.specialties.length > 0
+                                ? selectedDoctor.specialties.join(", ")
+                                : "Chưa gán"}
+                            </b>
+                          </span>
+                          {selectedDoctor.phone && (
+                            <span>
+                              SĐT: <b>{selectedDoctor.phone}</b>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {selectedDoctor && !doctorReady && (
+                      <div style={{ marginTop: 8 }}>
+                        <Notice tone="warn">
+                          {!selectedDoctor.active
+                            ? "Bác sĩ này đang tạm ngưng nhận lịch nên không thể dùng để đặt lại lịch demo."
+                            : "Tài khoản bác sĩ này đang bị khóa nên không thể đăng nhập vào phòng khám."}
+                        </Notice>
+                      </div>
+                    )}
+                  </>
                 )}
               </Field>
 
@@ -180,7 +309,7 @@ export function DemoResetSection() {
                         aria-label="Lọc nhanh tài khoản bệnh nhân"
                         placeholder="Lọc nhanh bệnh nhân theo tên, email, SĐT…"
                         value={patientFilter}
-                        disabled={busy || refreshingPatients}
+                        disabled={busy || refreshingAccounts}
                         onChange={(e) => setPatientFilter(e.target.value)}
                       />
                     )}
@@ -191,7 +320,7 @@ export function DemoResetSection() {
                         value={selectedPatientId}
                         disabled={
                           busy ||
-                          refreshingPatients ||
+                          refreshingAccounts ||
                           (patients.length > 0 && filteredPatients.length === 0)
                         }
                         onChange={(e) => setPatientId(e.target.value)}
@@ -211,8 +340,8 @@ export function DemoResetSection() {
                       <button
                         type="button"
                         className="btn sm soft"
-                        disabled={busy || refreshingPatients}
-                        onClick={() => void handleRefreshPatients()}
+                        disabled={busy || refreshingAccounts}
+                        onClick={() => void handleRefreshAccounts()}
                         aria-label="Làm mới danh sách tài khoản bệnh nhân"
                       >
                         <RefreshCw size={14} aria-hidden /> Làm mới
@@ -274,7 +403,11 @@ export function DemoResetSection() {
               <button
                 type="button"
                 className="btn primary"
-                disabled={busy || (selectedPatient !== null && !selectedPatient.active)}
+                disabled={
+                  busy ||
+                  !doctorReady ||
+                  (selectedPatient !== null && !selectedPatient.active)
+                }
                 onClick={() => {
                   setResetError("");
                   setConfirmOpen(true);
@@ -297,7 +430,17 @@ export function DemoResetSection() {
                       <h2>Video call đã sẵn sàng ngay!</h2>
                       <p className="sub">
                         Mã lịch <b className="mono">{apptCode(result.videoCallAppointmentId)}</b> · Bác sĩ:{" "}
-                        <b>{result.doctorName}</b> · Bệnh nhân: <b>{result.primaryPatientLabel}</b>
+                        <b>
+                          {result.doctorName}
+                          {(() => {
+                            const matchedDoc = doctors.find((d) => d.id === result.doctorId);
+                            return matchedDoc?.username &&
+                              matchedDoc.username.toLowerCase() !== result.doctorName.toLowerCase()
+                              ? ` (${matchedDoc.username})`
+                              : "";
+                          })()}
+                        </b>{" "}
+                        · Bệnh nhân: <b>{result.primaryPatientLabel}</b>
                       </p>
                     </div>
                   </div>
@@ -308,7 +451,17 @@ export function DemoResetSection() {
 
                 <ol className="demo-steps">
                   <li>
-                    <b>Bác sĩ</b> mở <code>Phòng khám từ xa</code> (<code>/doctor/telehealth</code>) và bấm{" "}
+                    <b>Bác sĩ</b>
+                    {(() => {
+                      const matchedDoc = doctors.find((d) => d.id === result.doctorId);
+                      return matchedDoc?.username ? (
+                        <>
+                          {" "}
+                          (<code>{matchedDoc.username}</code>)
+                        </>
+                      ) : null;
+                    })()}{" "}
+                    mở <code>Phòng khám từ xa</code> (<code>/doctor/telehealth</code>) và bấm{" "}
                     <b>Bắt đầu phiên khám</b> — không cần chờ đến giờ hẹn.
                   </li>
                   <li>

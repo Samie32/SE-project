@@ -43,6 +43,18 @@ public class DemoResetService {
       """
       [{"medicineName":"Paracetamol 500mg","doseText":"1 viên","route":"Uống","frequency":"Khi sốt, cách nhau >= 6 giờ","durationText":"3 ngày"}]""";
 
+  public record DemoDoctorOption(
+      String id,
+      String userId,
+      String displayName,
+      String username,
+      String email,
+      String phone,
+      List<String> specialties,
+      boolean active,
+      boolean accountActive,
+      boolean demoAccount) {}
+
   public record DemoPatientOption(
       String id,
       String displayName,
@@ -58,6 +70,7 @@ public class DemoResetService {
       String defaultPatientId,
       String defaultPatientEmail,
       String defaultSecondaryPatientEmail,
+      List<DemoDoctorOption> doctors,
       List<DemoPatientOption> patients) {}
 
   public record DemoAppointmentSummary(
@@ -123,6 +136,7 @@ public class DemoResetService {
         DEFAULT_PATIENT_ID,
         "patient@example.test",
         "patient2@example.test",
+        listDemoDoctors(),
         listDemoPatients());
   }
 
@@ -667,6 +681,61 @@ public class DemoResetService {
             ? displayName
             : displayName + " (" + username + ")";
     return new PatientTarget(id, label);
+  }
+
+  private List<DemoDoctorOption> listDemoDoctors() {
+    var rows =
+        db.list(
+            "SELECT d.id, d.user_id, d.active, u.display_name, u.username,"
+                + " u.email_encrypted, u.phone_encrypted, u.active AS account_active"
+                + " FROM doctor d"
+                + " JOIN user_account u ON u.id=d.user_id"
+                + " ORDER BY CASE WHEN d.id=? THEN 0 ELSE 1 END,"
+                + " d.active DESC, u.active DESC, u.display_name, d.id"
+                + " LIMIT 100",
+            DEFAULT_DOCTOR_ID);
+    Map<String, List<String>> specialtiesByDoctor = new HashMap<>();
+    if (!rows.isEmpty()) {
+      var specRows =
+          db.list(
+              "SELECT ds.doctor_id, s.name FROM doctor_specialty ds"
+                  + " JOIN specialty s ON s.id=ds.specialty_id"
+                  + " ORDER BY s.name");
+      for (var sr : specRows) {
+        String docId = sr.get("doctorId").toString();
+        String name = normalizeBlankToNull(sr.get("name"));
+        if (name != null) {
+          specialtiesByDoctor.computeIfAbsent(docId, k -> new ArrayList<>()).add(name);
+        }
+      }
+    }
+    List<DemoDoctorOption> out = new ArrayList<>(rows.size());
+    for (var row : rows) {
+      String id = row.get("id").toString();
+      String userId = row.get("userId").toString();
+      String displayName = normalizeBlankToNull(row.get("displayName"));
+      if (displayName == null) displayName = "doctor";
+      String username = normalizeBlankToNull(row.get("username"));
+      String email = crypto.decryptOrNull(row.get("emailEncrypted"));
+      String phone = crypto.decryptOrNull(row.get("phoneEncrypted"));
+      boolean active = isEnabled(row.get("active"));
+      boolean accountActive = isEnabled(row.get("accountActive"));
+      boolean demoAccount = DEFAULT_DOCTOR_ID.equals(id);
+      List<String> specialties = specialtiesByDoctor.getOrDefault(id, List.of());
+      out.add(
+          new DemoDoctorOption(
+              id,
+              userId,
+              displayName,
+              username,
+              email,
+              phone,
+              specialties,
+              active,
+              accountActive,
+              demoAccount));
+    }
+    return out;
   }
 
   private List<DemoPatientOption> listDemoPatients() {

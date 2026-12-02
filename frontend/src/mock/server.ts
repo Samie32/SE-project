@@ -1720,6 +1720,34 @@ function resetMockDemoData(c: Ctx) {
 
 on("GET", "/admin/demo/status", (c) => {
   req(c.actor, "ADMINISTRATOR");
+  const doctors = c.db.doctors
+    .map((d) => {
+      const u = c.db.users.find((x) => x.id === d.userId);
+      const specialties = d.specialtyIds
+        .map((sid) => c.db.specialties.find((s) => s.id === sid)?.name)
+        .filter((name): name is string => Boolean(name))
+        .sort((a, b) => a.localeCompare(b, "vi"));
+      return {
+        id: d.id,
+        userId: d.userId,
+        displayName: u?.name ?? "doctor",
+        username: u ? mockUsername(u) : null,
+        email: u?.email || null,
+        phone: u?.phone ?? null,
+        specialties,
+        active: d.active,
+        accountActive: u?.active ?? false,
+        demoAccount: d.id === D1,
+      };
+    })
+    .sort((a, b) => {
+      const r = (a.id === D1 ? 0 : 1) - (b.id === D1 ? 0 : 1);
+      if (r !== 0) return r;
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      if (a.accountActive !== b.accountActive) return a.accountActive ? -1 : 1;
+      return a.displayName.localeCompare(b.displayName, "vi") || a.id.localeCompare(b.id);
+    })
+    .slice(0, 100);
   const patients = c.db.users
     .filter((u) => u.roles.includes("PATIENT"))
     .sort((a, b) => {
@@ -1746,6 +1774,7 @@ on("GET", "/admin/demo/status", (c) => {
     defaultPatientId: MOCK_DEMO_PATIENT_ID,
     defaultPatientEmail: "patient@example.test",
     defaultSecondaryPatientEmail: "patient2@example.test",
+    doctors,
     patients,
   };
 });
