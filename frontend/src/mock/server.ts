@@ -1201,10 +1201,14 @@ function resetMockDemoData(c: Ctx) {
 
   const doc = requestedDoctorId
     ? find(c.db.doctors, requestedDoctorId)
-    : c.db.doctors.find((d) => d.id === D1 && d.active) ?? c.db.doctors.find((d) => d.active);
+    : c.db.doctors.find(
+        (d) => d.id === D1 && d.active && c.db.users.find((u) => u.id === d.userId)?.active,
+      ) ??
+      c.db.doctors.find((d) => d.active && c.db.users.find((u) => u.id === d.userId)?.active);
   need(doc, 409, "No active doctor available");
   need(doc!.active, 409, "Doctor inactive");
   const doctorUser = c.db.users.find((u) => u.id === doc!.userId);
+  need(doctorUser?.active, 409, "Doctor account is disabled");
   const doctorName = doctorUser?.name ?? "Bác sĩ trình diễn";
 
   let primaryPatient: MUser | undefined;

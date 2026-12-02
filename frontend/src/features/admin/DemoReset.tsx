@@ -93,7 +93,10 @@ export function DemoResetSection() {
       : filteredDoctors.find((d) => d.active && d.accountActive)?.id ?? filteredDoctors[0]?.id ?? "");
 
   const selectedDoctor = doctors.find((d) => d.id === selectedDoctorId) ?? null;
-  const doctorReady = selectedDoctor === null || (selectedDoctor.active && selectedDoctor.accountActive);
+  const noMatchingDoctor = doctors.length > 0 && filteredDoctors.length === 0;
+  const doctorReady =
+    !noMatchingDoctor &&
+    (selectedDoctor === null || (selectedDoctor.active && selectedDoctor.accountActive));
 
   const needle = patientFilter.trim().toLowerCase();
   const filteredPatients = needle
@@ -112,6 +115,8 @@ export function DemoResetSection() {
       : filteredPatients[0]?.id ?? "");
 
   const selectedPatient = patients.find((p) => p.id === selectedPatientId) ?? null;
+  const noMatchingPatient = patients.length > 0 && filteredPatients.length === 0;
+  const patientReady = !noMatchingPatient && (selectedPatient === null || selectedPatient.active);
   const selectedDoctorName = selectedDoctor
     ? `${formatDoctorDisplayName(selectedDoctor.displayName)}${selectedDoctor.username ? ` (@${selectedDoctor.username})` : ""}`
     : selectedDoctorId
@@ -178,7 +183,7 @@ export function DemoResetSection() {
           {statusQuery.error}
         </Notice>
       ) : (
-        <div className="stack">
+        <div className="stack demo-stack">
           <Panel
             title="Đặt lại lịch demo chuẩn"
             subtitle="Tạo đồng thời 8 lịch mẫu phủ đủ 6 trạng thái và mở sẵn 1 phòng khám từ xa trong khung giờ hiện tại."
@@ -396,18 +401,14 @@ export function DemoResetSection() {
               </div>
             )}
 
-            <div className="row between" style={{ marginTop: 16 }}>
+            <div className="row between demo-actions-bar" style={{ marginTop: 16 }}>
               <span className="muted">
                 Nhật ký kiểm toán (audit) và bệnh án đã chốt FINAL được giữ nguyên theo nguyên tắc bất biến.
               </span>
               <button
                 type="button"
                 className="btn primary"
-                disabled={
-                  busy ||
-                  !doctorReady ||
-                  (selectedPatient !== null && !selectedPatient.active)
-                }
+                disabled={busy || !doctorReady || !patientReady}
                 onClick={() => {
                   setResetError("");
                   setConfirmOpen(true);

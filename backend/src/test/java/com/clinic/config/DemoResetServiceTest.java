@@ -341,12 +341,47 @@ class DemoResetServiceTest {
 
     // Custom doctor inactive -> 409
     when(db.list(contains("JOIN user_account u ON u.id=d.user_id WHERE d.id=?"), eq(customDocId)))
-        .thenReturn(List.of(Map.of("id", customDocId, "active", false, "displayName", "BS Nghỉ")));
+        .thenReturn(
+            List.of(
+                Map.of(
+                    "id",
+                    customDocId,
+                    "active",
+                    false,
+                    "accountActive",
+                    true,
+                    "displayName",
+                    "BS Nghỉ")));
+    assertEquals(409, assertThrows(Problem.class, () -> service.reset(ADMIN, customDocId, null)).status);
+
+    // Custom doctor user account disabled -> 409
+    when(db.list(contains("JOIN user_account u ON u.id=d.user_id WHERE d.id=?"), eq(customDocId)))
+        .thenReturn(
+            List.of(
+                Map.of(
+                    "id",
+                    customDocId,
+                    "active",
+                    true,
+                    "accountActive",
+                    false,
+                    "displayName",
+                    "BS Khóa")));
     assertEquals(409, assertThrows(Problem.class, () -> service.reset(ADMIN, customDocId, null)).status);
 
     // Active custom doctor + patient lookup by phone (+84 format) selecting patient2 -> secondary falls back to patient
     when(db.list(contains("JOIN user_account u ON u.id=d.user_id WHERE d.id=?"), eq(customDocId)))
-        .thenReturn(List.of(Map.of("id", customDocId, "active", true, "displayName", "BS Bảo")));
+        .thenReturn(
+            List.of(
+                Map.of(
+                    "id",
+                    customDocId,
+                    "active",
+                    true,
+                    "accountActive",
+                    true,
+                    "displayName",
+                    "BS Bảo")));
     when(db.list(contains("u.phone_hash=?"), eq(CRYPTO.hash("0901234567"))))
         .thenReturn(
             List.of(

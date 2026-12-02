@@ -588,18 +588,19 @@ public class DemoResetService {
     if (requestedDoctorId != null && !requestedDoctorId.isBlank()) {
       var rows =
           db.list(
-              "SELECT d.id, d.active, u.display_name FROM doctor d"
+              "SELECT d.id, d.active, u.active AS account_active, u.display_name FROM doctor d"
                   + " JOIN user_account u ON u.id=d.user_id WHERE d.id=?",
               requestedDoctorId.strip());
       Problem.require(!rows.isEmpty(), 404, "Doctor not found");
       var row = rows.getFirst();
       Problem.require(isEnabled(row.get("active")), 409, "Doctor inactive");
+      Problem.require(isEnabled(row.get("accountActive")), 409, "Doctor account is disabled");
       return new DoctorTarget(row.get("id").toString(), row.get("displayName").toString());
     }
     var preferred =
         db.list(
             "SELECT d.id, u.display_name FROM doctor d JOIN user_account u ON u.id=d.user_id"
-                + " WHERE d.id=? AND d.active=TRUE",
+                + " WHERE d.id=? AND d.active=TRUE AND u.active=TRUE",
             DEFAULT_DOCTOR_ID);
     if (!preferred.isEmpty()) {
       var row = preferred.getFirst();
@@ -608,7 +609,7 @@ public class DemoResetService {
     var activeDoctors =
         db.list(
             "SELECT d.id, u.display_name FROM doctor d JOIN user_account u ON u.id=d.user_id"
-                + " WHERE d.active=TRUE ORDER BY u.display_name, d.id LIMIT 1");
+                + " WHERE d.active=TRUE AND u.active=TRUE ORDER BY u.display_name, d.id LIMIT 1");
     Problem.require(!activeDoctors.isEmpty(), 409, "No active doctor available");
     var row = activeDoctors.getFirst();
     return new DoctorTarget(row.get("id").toString(), row.get("displayName").toString());

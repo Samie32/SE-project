@@ -1268,27 +1268,36 @@ body[data-mini-call="collapsed"] .toasts { bottom: 80px; }
 }
 
 /* ---------- Trang Đặt lại dữ liệu Demo (Quản trị) ---------- */
-.demo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.demo-select-row { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
-.demo-select-row .field { flex: 1 1 240px; min-width: 0; width: auto; }
+.demo-stack { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
+.demo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0; }
+.demo-grid > * { min-width: 0; max-width: 100%; }
+.demo-select-row { display: flex; align-items: stretch; gap: 8px; min-width: 0; width: 100%; max-width: 100%; }
+.demo-select-row .field {
+  flex: 1 1 0; width: 0; min-width: 0; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis;
+}
 .demo-select-row .btn { flex: none; white-space: nowrap; }
-.demo-patient-filter { margin-bottom: 8px; }
+.demo-patient-filter { margin-bottom: 8px; min-width: 0; max-width: 100%; }
 .demo-patient-card {
   margin-top: 8px; padding: 10px 12px; border-radius: 10px;
-  border: 1px solid var(--line); background: #f8fafc; display: grid; gap: 6px;
+  border: 1px solid var(--line); background: #f8fafc;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
 }
-.demo-patient-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.demo-patient-head strong { font-size: calc(14px * var(--fs-scale, 1)); color: var(--ink); }
+.demo-patient-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.demo-patient-head strong { font-size: calc(14px * var(--fs-scale, 1)); color: var(--ink); overflow-wrap: anywhere; }
 .demo-patient-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .demo-patient-badges .pill { font-size: calc(12px * var(--fs-scale, 1)); padding: 3px 9px; }
 .demo-patient-meta {
   display: flex; flex-wrap: wrap; gap: 6px 14px;
-  font-size: calc(12.5px * var(--fs-scale, 1)); color: #475569;
+  font-size: calc(12.5px * var(--fs-scale, 1)); color: #475569; min-width: 0; overflow-wrap: anywhere;
 }
 .demo-patient-meta b { color: #0f172a; font-weight: 600; }
+.demo-patient-meta b, .demo-patient-meta code { overflow-wrap: anywhere; word-break: break-word; }
 .demo-ready-card { border-color: #9ddcb9; background: linear-gradient(135deg, #f3fbf6, #ffffff); }
 .demo-ready-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .demo-ready-title { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.demo-ready-title > div { min-width: 0; overflow-wrap: anywhere; }
 .demo-ready-title h2 { margin: 0 0 2px; }
 .demo-ready-icon {
   width: 38px; height: 38px; border-radius: 10px; flex: none;
@@ -1298,12 +1307,18 @@ body[data-mini-call="collapsed"] .toasts { bottom: 80px; }
   margin: 12px 0 0; padding-left: 20px; display: grid; gap: 6px;
   font-size: calc(13.5px * var(--fs-scale, 1)); color: var(--ink-2);
 }
+.demo-steps li { min-width: 0; overflow-wrap: anywhere; }
 .demo-ref-list {
   list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 7px;
   font-size: calc(13.5px * var(--fs-scale, 1)); color: var(--ink-2);
 }
-.demo-ref-list li { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.demo-ref-list li { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .demo-ref-list svg { color: var(--green); flex: none; margin-top: 3px; }
 @media (max-width: 760px) {
-  .demo-grid { grid-template-columns: 1fr; }
+  .demo-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .account-layout .tabs { flex-wrap: wrap; overflow-x: visible; gap: 4px; }
+  .account-layout .tabs button { padding: 8px 10px; font-size: calc(13.5px * var(--fs-scale, 1)); }
+  .demo-actions-bar .btn.primary { width: 100%; }
 }
